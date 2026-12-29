@@ -11,9 +11,9 @@
 
   <!-- Browsable DATA, not source: an uploaded .cs or .json must never be compiled or published. -->
   <ItemGroup>
-    <Compile Remove="Content/**;SampleContent/**" />
-    <Content Remove="Content/**;SampleContent/**" />
-    <None Remove="Content/**;SampleContent/**" />
+    <Compile Remove="Content/**;SampleContent/**;TestProject.Tests/**" />
+    <Content Remove="Content/**;SampleContent/**;TestProject.Tests/**" />
+    <None Remove="Content/**;SampleContent/**;TestProject.Tests/**" />
   </ItemGroup>
 
 </Project>
