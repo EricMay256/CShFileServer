@@ -1,0 +1,103 @@
+:root {
+  --fg: #1f2328;
+  --muted: #59636e;
+  --line: #d8dee4;
+  --hover: #f3f5f7;
+  --accent: #0969da;
+  --danger: #b3261e;
+  --ok: #1a7f37;
+  --radius: 6px;
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--fg);
+}
+
+* { box-sizing: border-box; }
+/* Any author `display` (e.g. .banner's flex) would otherwise beat the browser's [hidden] rule and show the element. */
+[hidden] { display: none !important; }
+body { margin: 0; }
+h1 { font-size: 1.25rem; margin: 0; }
+h2 { font-size: 1rem; margin: 0; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.page-header { padding: .75rem 1.25rem; border-bottom: 1px solid var(--line); }
+#browser { padding: 1rem 1.25rem; max-width: 1100px; margin: 0 auto; }
+
+/* ---------- toolbar ---------- */
+.file-browser { position: relative; display: flex; flex-direction: column; gap: .75rem; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.crumbs { flex: 1 1 20rem; min-width: 0; }
+.crumbs ol { display: flex; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
+.crumbs li + li::before { content: "/"; color: var(--muted); padding: 0 .35rem; }
+.crumbs [aria-current] { font-weight: 600; }
+.search { flex: 0 1 20rem; }
+.search-input { width: 100%; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: var(--radius); font: inherit; }
+.button {
+  padding: .4rem .8rem; border: 1px solid var(--line); border-radius: var(--radius);
+  background: #f6f8fa; font: inherit; cursor: pointer;
+}
+.button:hover { background: var(--hover); }
+.link-button { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
+
+.banner {
+  display: flex; justify-content: space-between; gap: 1rem; padding: .6rem .8rem;
+  border: 1px solid #f1b8b4; border-radius: var(--radius); background: #fdecea; color: var(--danger);
+}
+
+/* ---------- listing ----------
+   Rows are a CSS grid, not a <table>: containment (content-visibility) has no effect on table rows. */
+.table { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 7rem 12rem;
+  align-items: center; border-top: 1px solid var(--line);
+}
+.table.searching .row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 7rem 12rem; }
+.row.head { border-top: 0; background: #f6f8fa; font-weight: 600; }
+.rows .row {
+  /* The browser skips layout and paint for rows outside the viewport: cheap help for big folders. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 2.3rem;
+}
+.rows .row:hover { background: var(--hover); }
+.cell { padding: .45rem .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cell.size { text-align: right; font-variant-numeric: tabular-nums; }
+.cell.modified { color: var(--muted); }
+.row.head .cell.size { text-align: right; }
+.row.message { display: block; }
+.row.message .cell { color: var(--muted); white-space: normal; }
+.sort { border: 0; background: none; padding: 0; font: inherit; cursor: pointer; }
+.sort-mark { display: inline-block; width: 1em; font-size: .7em; padding-left: .3em; }
+
+/* Icons live in CSS so a link's text is exactly the file name. */
+.name.dir::before { content: "📁"; padding-right: .45em; }
+.name.file::before { content: "📄"; padding-right: .45em; }
+
+.status { margin: 0; color: var(--muted); font-size: .9rem; min-height: 1.3em; }
+.file-browser[aria-busy] .status::after { content: " (updating…)"; }
+
+/* ---------- uploads ---------- */
+.uploads { border: 1px solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; }
+.uploads-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: .4rem; }
+.upload-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
+.upload { display: grid; grid-template-columns: minmax(0, 1fr) 8rem 10rem auto; gap: .75rem; align-items: center; }
+.upload-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-target { color: var(--muted); }
+.upload progress { width: 100%; }
+.upload[data-status="done"] .upload-status { color: var(--ok); }
+.upload[data-status="failed"] .upload-status { color: var(--danger); white-space: normal; }
+
+/* ---------- drag and drop ---------- */
+.drop-hint { display: none; }
+.file-browser.dragging .drop-hint {
+  display: grid; place-items: center; position: absolute; inset: 0; z-index: 1;
+  border: 2px dashed var(--accent); border-radius: var(--radius);
+  background: rgba(9, 105, 218, .08); color: var(--accent); font-weight: 600; pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .row { grid-template-columns: minmax(0, 1fr) 6rem; }
+  .table.searching .row { grid-template-columns: minmax(0, 1fr) 6rem; }
+  .cell.modified, .cell.folder, .row.head .cell:nth-child(2):not(.size) { display: none; }
+  .upload { grid-template-columns: minmax(0, 1fr) 5rem auto; }
+  .upload progress { display: none; }
+}

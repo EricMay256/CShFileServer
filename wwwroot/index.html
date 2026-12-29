@@ -1,10 +1,18 @@
 ﻿<!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <meta charset="utf-8" />
-    <title></title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>File Browser</title>
+  <link rel="stylesheet" href="css/app.css">
+  <!-- Modules are deferred: they run after the document is parsed. No inline script, so a strict CSP applies. -->
+  <script type="module" src="js/app.js"></script>
 </head>
 <body>
-    Hello World!
+  <header class="page-header">
+    <h1>File Browser</h1>
+  </header>
+  <main id="browser"></main>
+  <noscript>This app needs JavaScript.</noscript>
 </body>
 </html>
