@@ -4,10 +4,16 @@
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- .NET 8 reached end of support on 2026-11-10. Kept for VS 2022 compatibility (net10 requires VS 2026);
+         if the ASP.NET Core 8 runtime is missing, run on the next installed major (9, 10, ...). -->
+    <RollForward>Major</RollForward>
   </PropertyGroup>
 
+  <!-- Browsable DATA, not source: an uploaded .cs or .json must never be compiled or published. -->
   <ItemGroup>
-    <None Include="wwwroot\index.html" />
+    <Compile Remove="SampleContent/**" />
+    <Content Remove="SampleContent/**" />
+    <None Remove="SampleContent/**" />
   </ItemGroup>
 
 </Project>
