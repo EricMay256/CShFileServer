@@ -34,9 +34,9 @@ export function createFileBrowser(root, { onNavigate, api = realApi, searchDelay
 
   // ---------- skeleton (built once) ----------
   const crumbs = h('nav', { class: 'crumbs', 'aria-label': 'Folder path' });
-  const searchInput = h('input', { type: 'search', class: 'search-input', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Search names' });
+  const searchInput = h('input', { type: 'search', name: 'q', class: 'search-input', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Search names' });
   const searchForm = h('form', { class: 'search', role: 'search', onsubmit: onSearchSubmit }, searchInput);
-  const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onchange: onFilesChosen });
+  const fileInput = h('input', { type: 'file', name: 'files', multiple: true, hidden: true, onchange: onFilesChosen });
   const uploadButton = h('button', { type: 'button', class: 'button', onclick: () => fileInput.click() }, 'Upload files…');
   const banner = h('div', { class: 'banner', role: 'alert', hidden: true });
   const uploadList = h('ul', { class: 'upload-list' });
