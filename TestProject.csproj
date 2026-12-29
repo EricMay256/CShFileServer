@@ -9,11 +9,18 @@
     <RollForward>Major</RollForward>
   </PropertyGroup>
 
-  <!-- Browsable DATA, not source: an uploaded .cs or .json must never be compiled or published. -->
+  <!-- Content and SampleContent are browsable DATA, not source: an uploaded .cs or .json must never be compiled or
+       published. They are the only app folders FileBrowser:RootPath may use (Configuration/RootPathValidation.cs).
+       TestProject.Tests is its own project; without this, the web project would compile the tests (and their obj/). -->
   <ItemGroup>
     <Compile Remove="Content/**;SampleContent/**;TestProject.Tests/**" />
     <Content Remove="Content/**;SampleContent/**;TestProject.Tests/**" />
     <None Remove="Content/**;SampleContent/**;TestProject.Tests/**" />
+  </ItemGroup>
+
+  <!-- The client test page is served under `dotnet run` (/tests/) but never shipped in a published build. -->
+  <ItemGroup>
+    <Content Update="wwwroot/tests/**" CopyToPublishDirectory="Never" />
   </ItemGroup>
 
 </Project>

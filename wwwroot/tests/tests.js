@@ -1,0 +1,284 @@
+// Client tests, framework-free. Two runners share this list:
+//   node --test wwwroot/tests/node.test.mjs   pure modules (DOM tests are skipped)
+//   /tests/ in a browser (dotnet run)          everything, including h() and the component
+// This folder is never published (see TestProject.csproj).
+
+import { ApiError, problemMessage } from '../js/api.js';
+import { debounce, latestOnly } from '../js/async.js';
+import { h } from '../js/dom.js';
+import { comparator, totals } from '../js/entries.js';
+import { createFileBrowser } from '../js/file-browser.js';
+import { formatBytes, formatDate } from '../js/format.js';
+import { normalizePath, parentPath, readState, toSearch } from '../js/router.js';
+import { uploadAll } from '../js/upload.js';
+
+export const tests = [];
+const test = (group, name, fn, { dom = false } = {}) => tests.push({ group, name, fn, dom });
+
+function eq(actual, expected, msg) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a !== e) throw new Error(`${msg ? msg + ': ' : ''}expected ${e}, got ${a}`);
+}
+function ok(cond, msg) { if (!cond) throw new Error(msg || 'expected truthy'); }
+function throws(fn, type, msg) {
+  try { fn(); } catch (e) { if (type && !(e instanceof type)) throw new Error(`${msg ?? ''} expected ${type.name}, got ${e?.name}`); return e; }
+  throw new Error(`${msg ?? ''} expected a throw`);
+}
+async function rejects(promise, name) {
+  try { await promise; } catch (e) { if (name && e?.name !== name) throw new Error(`expected ${name}, got ${e?.name}: ${e?.message}`); return e; }
+  throw new Error(`expected rejection${name ? ' (' + name + ')' : ''}, but it resolved`);
+}
+const delay = (ms, v) => new Promise(r => setTimeout(() => r(v), ms));
+const tick = () => delay(0);
+
+// ---------- router ----------
+const DEF = { path: '', q: '', sort: 'name', desc: false };
+test('router', 'readState defaults', () => eq(readState(''), DEF));
+test('router', 'readState parses all fields', () => eq(readState('?path=a%2Fb&q=pdf&sort=size&desc=1'), { path: 'a/b', q: 'pdf', sort: 'size', desc: true }));
+test('router', 'readState normalizes path', () => eq(readState('?path=%2Fa%5C%5Cb%2F%2Fc%2F').path, 'a/b/c'));
+test('router', 'readState rejects unknown sort', () => eq(readState('?sort=__proto__').sort, 'name'));
+test('router', 'readState desc only for "1"', () => { eq(readState('?desc=true').desc, false); eq(readState('?desc=1').desc, true); });
+test('router', 'readState decodes + as space', () => eq(readState('?q=annual+report').q, 'annual report'));
+test('router', 'toSearch omits defaults', () => eq(toSearch(DEF), ''));
+test('router', 'toSearch keeps / readable and orders keys', () => eq(toSearch({ path: 'a/b', q: 'x', sort: 'modified', desc: true }), '?path=a/b&q=x&sort=modified&desc=1'));
+test('router', 'round-trips hostile names', () => {
+  for (const path of ['a&b #1 100% +x', 'ünï/cødé', 'q?=&', 'semi;colon/eq=sign', 'lit%2Feral']) {
+    const s = { path, q: 'a+b & c', sort: 'size', desc: true };
+    eq(readState(toSearch(s)), s, path);
+  }
+});
+test('router', 'path helpers', () => {
+  eq(normalizePath(null), '');
+  eq([parentPath('a/b/c'), parentPath('a'), parentPath('')], ['a/b', '', '']);
+});
+
+// ---------- h() ----------
+test('h', 'strings become text, never HTML', () => {
+  const payload = '<img src=x onerror="window.__xss=1">';
+  const el = h('td', null, payload);
+  ok(!el.querySelector('img'), 'an <img> element was created');
+  eq(el.textContent, payload);
+}, { dom: true });
+test('h', 'class, dataset, attributes, booleans', () => {
+  const el = h('a', { class: 'x y', dataset: { path: 'a/b' }, href: '?path=a', hidden: true, title: null, 'aria-busy': false });
+  eq(el.className, 'x y'); eq(el.dataset.path, 'a/b'); eq(el.getAttribute('href'), '?path=a');
+  eq(el.getAttribute('hidden'), ''); ok(!el.hasAttribute('title')); ok(!el.hasAttribute('aria-busy'));
+}, { dom: true });
+test('h', 'value/checked are properties', () => {
+  eq(h('input', { value: 'typed' }).value, 'typed');
+  eq(h('input', { type: 'checkbox', checked: true }).checked, true);
+}, { dom: true });
+test('h', 'events and nested children', () => {
+  let clicks = 0;
+  const el = h('button', { onclick: () => clicks++ }, 'a', [h('b', null, 'b'), null, false, ['c']], undefined);
+  el.click();
+  eq(clicks, 1); eq(el.textContent, 'abc'); eq(el.childNodes.length, 3);
+}, { dom: true });
+test('h', 'an on* string is refused, not turned into an inline handler', () => {
+  throws(() => h('a', { onclick: 'alert(1)' }), TypeError);
+  ok(!h('a', { onclick: false }).hasAttribute('onclick'), 'false means "no handler"');
+}, { dom: true });
+
+// ---------- format ----------
+test('format', 'formatBytes', () => {
+  eq([0, 1023, 1024, 1536, 10 * 1024, 1048576, 5.5 * 1024 ** 3].map(formatBytes), ['0 B', '1023 B', '1.0 KB', '1.5 KB', '10 KB', '1.0 MB', '5.5 GB']);
+  eq([-1, NaN, Infinity, '5'].map(formatBytes), ['', '', '', '']);
+});
+test('format', 'formatBytes rounding never crosses a unit boundary wrongly', () =>
+  eq([1023.6, 10235, 1048575].map(formatBytes), ['1.0 KB', '10 KB', '1.0 MB']));
+test('format', 'formatDate', () => {
+  ok(formatDate('2026-01-03T00:00:00Z').length > 0);
+  eq(formatDate('garbage'), '');
+});
+
+// ---------- entries ----------
+const entries = [
+  { name: 'file10.txt', isDirectory: false, size: 10, modified: '2026-01-03T00:00:00Z' },
+  { name: 'Docs', isDirectory: true, size: 0, modified: '2026-01-01T00:00:00Z' },
+  { name: 'file2.txt', isDirectory: false, size: 500, modified: '2026-01-02T00:00:00Z' },
+  { name: 'archive', isDirectory: true, size: 0, modified: '2026-01-05T00:00:00Z' },
+  { name: 'b.txt', isDirectory: false, size: 10, modified: '2026-01-04T00:00:00Z' },
+];
+const names = (sort, desc, list = entries) => [...list].sort(comparator(sort, desc)).map(e => e.name);
+test('sort', 'name asc: folders first, natural, case-insensitive', () => eq(names('name', false), ['archive', 'Docs', 'b.txt', 'file2.txt', 'file10.txt']));
+test('sort', 'name desc: folders STILL first', () => eq(names('name', true), ['Docs', 'archive', 'file10.txt', 'file2.txt', 'b.txt']));
+test('sort', 'size desc with name tie-break', () => eq(names('size', true), ['archive', 'Docs', 'file2.txt', 'b.txt', 'file10.txt']));
+test('sort', 'modified asc', () => eq(names('modified', false), ['Docs', 'archive', 'file2.txt', 'file10.txt', 'b.txt']));
+test('sort', 'unknown and inherited keys fall back to name', () => {
+  eq(names('bogus', false), names('name', false));
+  eq(names('__proto__', false), names('name', false));
+});
+test('sort', 'unparseable dates sort consistently (as the epoch)', () => {
+  const list = [
+    { name: 'b', isDirectory: false, modified: '2026-01-02' },
+    { name: 'a', isDirectory: false, modified: 'garbage' },
+    { name: 'c', isDirectory: false, modified: '2026-01-01' },
+  ];
+  eq(names('modified', false, list), ['a', 'c', 'b']);
+  eq(names('modified', false, [...list].reverse()), ['a', 'c', 'b']);
+});
+test('format', 'totals', () => eq(totals(entries), { files: 3, folders: 2, bytes: 520 }));
+
+// ---------- async ----------
+test('async', 'latestOnly passes args and a signal; resolves', async () => {
+  let got;
+  const f = latestOnly(async (a, b, signal) => { got = [a, b, signal instanceof AbortSignal]; return a + b; });
+  eq(await f(2, 3), 5); eq(got, [2, 3, true]);
+});
+test('async', 'latestOnly aborts the previous call', async () => {
+  const signals = [];
+  const f = latestOnly((ms, v, signal) => { signals.push(signal); return delay(ms, v); });
+  const first = f(50, 'old');
+  const second = f(5, 'new');
+  eq(await second, 'new');
+  await rejects(first, 'AbortError');
+  ok(signals[0].aborted, 'first signal should be aborted'); ok(!signals[1].aborted, 'second signal should not be aborted');
+});
+test('async', 'latestOnly discards a stale result even if fn ignores the signal', async () => {
+  const f = latestOnly((ms, v) => delay(ms, v));
+  const first = f(30, 'old');
+  const second = f(60, 'new');           // first finishes FIRST but is stale
+  await rejects(first, 'AbortError');
+  eq(await second, 'new');
+});
+test('async', "latestOnly passes the latest call's own error through", async () => {
+  const f = latestOnly(async () => { throw new TypeError('boom'); });
+  eq((await rejects(f(), 'TypeError')).message, 'boom');
+});
+test('async', 'latestOnly.cancel() aborts the call in flight', async () => {
+  const f = latestOnly((ms, v) => delay(ms, v));
+  const call = f(30, 'x');
+  f.cancel();
+  eq((await rejects(call, 'AbortError')).message, 'Cancelled');
+  eq(await f(1, 'after'), 'after');      // usable again
+});
+test('async', 'debounce coalesces calls; flush runs now; cancel drops', async () => {
+  const calls = [];
+  const d = debounce(v => calls.push(v), 20);
+  d(1); d(2); d(3);
+  await delay(40);
+  eq(calls, [3]);
+  d(4); d.flush();
+  eq(calls, [3, 4]);
+  d(5); d.cancel();
+  await delay(40);
+  eq(calls, [3, 4]);
+});
+
+// ---------- api ----------
+test('api', 'problemMessage prefers a specific validation error, then the title', () => {
+  eq(problemMessage(400, { title: 'One or more validation errors occurred.', errors: { q: ['The q field is required.'] } }), 'The q field is required.');
+  eq(problemMessage(404, { title: "'/x' was not found." }), "'/x' was not found.");
+  eq(problemMessage(502, null), 'Request failed (HTTP 502).');
+  eq(new ApiError(403, { title: 'The file browser is read-only.' }).message, 'The file browser is read-only.');
+});
+
+// ---------- uploads ----------
+test('upload', 'at most `concurrency` uploads run at once, and all finish', async () => {
+  let active = 0, peak = 0;
+  const send = async () => { active++; peak = Math.max(peak, active); await delay(5); active--; return {}; };
+  const { items, done } = uploadAll([1, 2, 3, 4, 5, 6, 7].map(String), send, { concurrency: 3 });
+  await done;
+  eq(peak, 3);
+  eq(items.map(i => i.status), Array(7).fill('done'));
+});
+test('upload', 'one failure does not stop the others', async () => {
+  const send = async f => { if (f === 'bad') throw new ApiError(409, { title: "'/bad' already exists." }); return {}; };
+  const { items, done } = uploadAll(['a', 'bad', 'c'], send, { concurrency: 1 });
+  await done;
+  eq(items.map(i => i.status), ['done', 'failed', 'done']);
+  eq(items[1].error.message, "'/bad' already exists.");
+});
+test('upload', 'a queued upload cancelled before its turn never starts', async () => {
+  const started = [];
+  const send = async f => { started.push(f); await delay(5); return {}; };
+  const { items, done } = uploadAll(['a', 'b'], send, { concurrency: 1 });
+  items[1].cancel();
+  await done;
+  eq(started, ['a']);
+  eq(items.map(i => i.status), ['done', 'cancelled']);
+});
+
+// ---------- component (with a fake API) ----------
+function fakeApi(listings) {
+  return {
+    listFolder: async path => {
+      if (!(path in listings)) throw new ApiError(404, { title: `'/${path}' was not found.` });
+      return listings[path];
+    },
+    searchFiles: async () => ({ hits: [], truncated: false }),
+    downloadUrl: path => `api/files/download?path=${encodeURIComponent(path)}`,
+    uploadFile: async () => ({}),
+  };
+}
+const listing = (path, entries) => ({
+  path, entries,
+  directoryCount: entries.filter(e => e.isDirectory).length,
+  fileCount: entries.filter(e => !e.isDirectory).length,
+  totalBytes: entries.reduce((n, e) => n + (e.isDirectory ? 0 : e.size), 0),
+});
+async function mount(listings, state = DEF) {
+  const root = document.createElement('div');
+  const navigations = [];
+  const browser = createFileBrowser(root, { api: fakeApi(listings), onNavigate: (s, o) => navigations.push([s, o]) });
+  browser.show(state);
+  await tick();
+  return { root, browser, navigations };
+}
+
+test('component', 'form inputs have names', async () => {
+  const { root } = await mount({ '': listing('', []) });
+  eq(root.querySelector('input[type=search]').name, 'q');
+  eq(root.querySelector('input[type=file]').name, 'files');
+}, { dom: true });
+
+test('component', 'hostile file names render as text', async () => {
+  const evil = '<img src=x onerror="window.__xss=1">.txt';
+  const { root } = await mount({ '': listing('', [{ name: evil, path: evil, isDirectory: false, size: 1, modified: '2026-01-01T00:00:00Z' }]) });
+  ok(!root.querySelector('.rows img'), 'an <img> element was created');
+  eq(root.querySelector('.rows a.name').textContent, evil);
+}, { dom: true });
+test('component', 'folders are real links that navigate in-app; files are download links', async () => {
+  const { root, navigations } = await mount({
+    '': listing('', [
+      { name: 'docs', path: 'docs', isDirectory: true, size: 0, modified: '2026-01-01T00:00:00Z' },
+      { name: 'a b.txt', path: 'a b.txt', isDirectory: false, size: 3, modified: '2026-01-01T00:00:00Z' },
+    ]),
+  }, { ...DEF, sort: 'size' });
+  const folder = root.querySelector('.rows a.name.dir');
+  eq(folder.getAttribute('href'), '?path=docs&sort=size');      // keeps the sort, drops the search
+  eq(root.querySelector('.rows a.name.file').getAttribute('href'), 'api/files/download?path=a%20b.txt');
+  folder.click();
+  eq(navigations, [[{ path: 'docs', q: '', sort: 'size', desc: false }, {}]]);
+}, { dom: true });
+test('component', 'sort headers report and toggle the sort', async () => {
+  const { root, navigations } = await mount({ '': listing('', []) }, { ...DEF, sort: 'size' });
+  eq(root.querySelector('[role=columnheader].size').getAttribute('aria-sort'), 'ascending');
+  root.querySelector('button[data-sort=size]').click();
+  eq(navigations, [[{ ...DEF, sort: 'size', desc: true }, { replace: true }]]);
+}, { dom: true });
+test('component', 'shows server counts, and a missing folder as a message with a way out', async () => {
+  const { root, browser } = await mount({ '': listing('', [{ name: 'x', path: 'x', isDirectory: false, size: 2048, modified: '' }]) });
+  eq(root.querySelector('.status').textContent, '0 folders, 1 file · 2.0 KB');
+  browser.show({ ...DEF, path: 'gone' });
+  await tick();
+  ok(root.querySelector('.rows').textContent.includes("'/gone' was not found."));
+  eq(root.querySelector('.rows a[data-nav=""]')?.textContent, 'Go to the root folder');
+}, { dom: true });
+
+/** Runs every test (skipping DOM tests without a DOM); calls report(result) as each finishes. */
+export async function run(report) {
+  const hasDom = typeof document !== 'undefined';
+  const results = [];
+  for (const t of tests) {
+    let result;
+    if (t.dom && !hasDom) result = { ...t, status: 'skip' };
+    else {
+      try { await t.fn(); result = { ...t, status: 'pass' }; }
+      catch (e) { result = { ...t, status: 'fail', error: e }; }
+    }
+    results.push(result);
+    report?.(result);
+  }
+  return results;
+}
