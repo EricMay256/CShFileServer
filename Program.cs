@@ -1,25 +1,4 @@
-namespace TestProject {
-    public class Program {
-        public static void Main(string[] args) {
-            var builder = WebApplication.CreateBuilder(args);
+using TestProject.Hosting;
 
-            // Add services to the container.
-
-            builder.Services.AddControllers();
-
-            var app = builder.Build();
-
-            // Configure the HTTP request pipeline.
-
-            app.UseHttpsRedirection();
-
-            app.UseDefaultFiles(); // This will serve index.html by default
-
-            app.UseStaticFiles();
-
-            app.MapControllers();
-
-            app.Run();
-        }
-    }
-}
+// The whole pipeline lives in FileBrowserApp so tests can start the real app; see Hosting/FileBrowserApp.cs.
+FileBrowserApp.Build(args).Run();

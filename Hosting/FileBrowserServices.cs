@@ -1,0 +1,42 @@
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using TestProject.Configuration;
+using TestProject.FileSystem;
+
+namespace TestProject.Hosting;
+
+/// <summary>Dependency injection: everything the file browser needs, in one call.</summary>
+public static class FileBrowserServices
+{
+    public static IServiceCollection AddFileBrowser(this IServiceCollection services)
+    {
+        services.AddFileBrowserOptions();
+
+        // Register the validated value so domain classes don't depend on IOptions<T>.
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<FileBrowserOptions>>().Value);
+        services.AddSingleton(sp => new PathGuard(sp.GetRequiredService<FileBrowserOptions>().RootPath));
+        services.AddSingleton<FileSystemService>();
+
+        // Controllers are discovered in the ENTRY assembly by default. Name ours explicitly so the same pipeline works
+        // when something else hosts it (a test runner calling FileBrowserApp.Build).
+        services.AddControllers().AddApplicationPart(typeof(FileBrowserServices).Assembly);
+        services.AddProblemDetails();
+        // Brotli and gzip for the default text types (JSON, HTML, JS, CSS). HTTPS too: responses carry no secrets
+        // an attacker could probe for with chosen input (the BREACH concern).
+        services.AddResponseCompression(o => o.EnableForHttps = true);
+        services.AddExceptionHandler<FileBrowserExceptionHandler>();
+
+        // Upload size comes from configuration, so it can't be a [RequestSizeLimit] attribute constant.
+        // The upload is the only endpoint that accepts a body, so a server-wide limit is equivalent.
+        // Side effect: the host reads Kestrel options while it is built, so invalid FileBrowser settings already fail
+        // in builder.Build() (verified); ValidateOnStart remains the guarantee if this wiring is ever removed.
+        services.AddOptions<KestrelServerOptions>()
+            .Configure<FileBrowserOptions>((kestrel, o) => kestrel.Limits.MaxRequestBodySize = o.MaxUploadBytes);
+        services.AddOptions<FormOptions>()
+            .Configure<FileBrowserOptions>((form, o) => form.MultipartBodyLengthLimit = o.MaxUploadBytes);
+
+        return services;
+    }
+}

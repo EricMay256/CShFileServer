@@ -1,0 +1,50 @@
+using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
+using TestProject.Contracts;
+using TestProject.FileSystem;
+
+namespace TestProject.Controllers;
+
+/// <summary>
+/// HTTP surface. Thin: bind, call <see cref="FileSystemService"/>, shape the response.
+/// Failures are domain exceptions turned into ProblemDetails by <see cref="FileBrowserExceptionHandler"/>.
+/// </summary>
+[ApiController]
+[Route("api/files")]
+public sealed class FilesController(FileSystemService files) : ControllerBase
+{
+    /// <summary>GET api/files?path=a/b — the folder's children with counts and sizes.</summary>
+    [HttpGet]
+    public DirectoryListing List(string? path, CancellationToken ct) => files.List(path, ct);
+
+    /// <summary>GET api/files/search?path=a&amp;q=needle&amp;limit=100 — recursive, case-insensitive name search.</summary>
+    [HttpGet("search")]
+    public SearchResponse Search(string? path, [Required] string q, int? limit, CancellationToken ct)
+        => files.Search(path, q, limit, ct);
+
+    /// <summary>GET api/files/download?path=a/b.txt — always an attachment, never rendered inline.</summary>
+    [HttpGet("download")]
+    public IActionResult Download([Required] string path)
+    {
+        var file = files.GetFile(path);
+        var etag = new EntityTagHeaderValue($"\"{file.Length:x}-{file.LastWriteTimeUtc.Ticks:x}\"");
+        return PhysicalFile(
+            file.FullName,
+            "application/octet-stream",        // with nosniff (see FileBrowserApp), uploaded HTML/SVG can't execute
+            fileDownloadName: file.Name,       // Content-Disposition: attachment; filename*=UTF-8''...
+            lastModified: file.LastWriteTimeUtc,
+            entityTag: etag,
+            enableRangeProcessing: true);
+    }
+
+    /// <summary>POST api/files/upload?path=a (multipart, field "file") — one file per request; 409 if the name is taken.</summary>
+    [HttpPost("upload")]
+    public async Task<ActionResult<FileEntry>> Upload(string? path, [Required] IFormFile file, CancellationToken ct)
+    {
+        await using var content = file.OpenReadStream();
+        var saved = await files.SaveFileAsync(path, file.FileName, content, file.Length, ct);
+        return CreatedAtAction(nameof(Download), new { path = saved.Path }, saved);
+    }
+}

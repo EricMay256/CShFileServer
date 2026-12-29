@@ -482,3 +482,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Working data folder for FileBrowser:RootPath=Content (see Configuration/RootPathValidation.cs): user files, not source.
+/Content/
