@@ -17,13 +17,15 @@ export function parentPath(path) {
 /**
  * Parse a query string into view state. Unknown or hostile values fall back to defaults.
  * @param {string} search e.g. '?path=a%2Fb&sort=size'
- * @returns {{path: string, q: string, sort: 'name'|'size'|'modified', desc: boolean}}
+ * @returns {{open: boolean, path: string, q: string, sort: 'name'|'size'|'modified', desc: boolean}}
+ *   open: whether the browser dialog is showing. The rest is kept while it's closed, so reopening resumes there.
  */
 export function readState(search) {
   // URLSearchParams strips a leading '?', percent-decodes, and decodes '+' as space.
   const p = new URLSearchParams(search);
   const sort = p.get('sort');
   return {
+    open: p.get('open') === '1',
     path: normalizePath(p.get('path')),
     q: p.get('q') ?? '',
     sort: SORTS.includes(sort) ? sort : 'name',
@@ -32,11 +34,13 @@ export function readState(search) {
 }
 
 /**
- * Canonical query string for a state: defaults omitted, keys in a fixed order, '/' left readable.
+ * Canonical query string for a state: defaults omitted, keys in a fixed order (open, path, q, sort, desc),
+ * '/' left readable.
  * '' when everything is default. Round-trips: readState(toSearch(s)) deep-equals s for any normalized s.
  */
 export function toSearch(state) {
   const p = new URLSearchParams();
+  if (state.open) p.set('open', '1');
   if (state.path) p.set('path', state.path);
   if (state.q) p.set('q', state.q);
   if (state.sort && state.sort !== 'name') p.set('sort', state.sort);

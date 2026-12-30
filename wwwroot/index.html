@@ -12,7 +12,21 @@
   <header class="page-header">
     <h1>File Browser</h1>
   </header>
-  <main id="browser"></main>
+  <main class="landing">
+    <p>Browse, search, upload and download the files in the server's configured folder.</p>
+    <button type="button" id="open-browser" class="button primary">Browse files…</button>
+  </main>
+
+  <!-- The whole browser lives in a native modal dialog: focus is trapped, the page behind is inert, Esc closes. -->
+  <dialog id="browser-dialog" class="browser-dialog" aria-labelledby="browser-title">
+    <div class="dialog-frame">
+      <header class="dialog-header">
+        <h2 id="browser-title">Files</h2>
+        <button type="button" id="close-browser" class="icon-button" aria-label="Close">✕</button>
+      </header>
+      <div id="browser" class="dialog-body"></div>
+    </div>
+  </dialog>
   <noscript>This app needs JavaScript.</noscript>
 </body>
 </html>

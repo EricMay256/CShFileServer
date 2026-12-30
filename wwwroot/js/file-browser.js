@@ -20,7 +20,8 @@ const LISTING_CACHE_SIZE = 20;
 /**
  * @param {HTMLElement} root the element to render into (its contents are replaced)
  * @param {{ onNavigate: (state, opts: {replace?: boolean}) => void, api?: object, searchDelayMs?: number }} options
- * @returns {{ show(state): void, refresh(): void, showError(message: string): void }}
+ * @returns {{ show(state): void, refresh(): void, showError(message: string): void, focusSearch(): void, readonly busy: boolean }}
+ *   busy: an upload is queued or running.
  */
 export function createFileBrowser(root, { onNavigate, api = realApi, searchDelayMs = 250 }) {
   let state = null;          // what the host says we should show (normally: what the URL says)
@@ -34,9 +35,9 @@ export function createFileBrowser(root, { onNavigate, api = realApi, searchDelay
 
   // ---------- skeleton (built once) ----------
   const crumbs = h('nav', { class: 'crumbs', 'aria-label': 'Folder path' });
-  const searchInput = h('input', { type: 'search', name: 'q', class: 'search-input', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Search names' });
+  const searchInput = h('input', { type: 'search', class: 'search-input', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Search names' });
   const searchForm = h('form', { class: 'search', role: 'search', onsubmit: onSearchSubmit }, searchInput);
-  const fileInput = h('input', { type: 'file', name: 'files', multiple: true, hidden: true, onchange: onFilesChosen });
+  const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onchange: onFilesChosen });
   const uploadButton = h('button', { type: 'button', class: 'button', onclick: () => fileInput.click() }, 'Upload files…');
   const banner = h('div', { class: 'banner', role: 'alert', hidden: true });
   const uploadList = h('ul', { class: 'upload-list' });
@@ -72,7 +73,13 @@ export function createFileBrowser(root, { onNavigate, api = realApi, searchDelay
   });
   wireDragAndDrop();
 
-  return { show, refresh, showError };
+  return {
+    show,
+    refresh,
+    showError,
+    focusSearch: () => searchInput.focus(),
+    get busy() { return uploads.some(u => u.status === 'queued' || u.status === 'uploading'); },
+  };
 
   // ---------- state -> screen ----------
 

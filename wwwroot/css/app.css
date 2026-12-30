@@ -21,7 +21,30 @@ a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
 .page-header { padding: .75rem 1.25rem; border-bottom: 1px solid var(--line); }
-#browser { padding: 1rem 1.25rem; max-width: 1100px; margin: 0 auto; }
+.landing { padding: 2rem 1.25rem; max-width: 1100px; margin: 0 auto; }
+.landing p { margin: 0 0 1rem; color: var(--muted); }
+
+/* ---------- dialog ----------
+   No padding on the <dialog> itself: a click whose target is the dialog element is then always the backdrop. */
+.browser-dialog {
+  padding: 0; border: 0; border-radius: 10px;
+  width: min(1100px, calc(100vw - 2rem)); height: min(760px, calc(100vh - 2rem));
+  max-width: none; max-height: none;
+  box-shadow: 0 20px 60px rgba(15, 23, 42, .35);
+}
+.browser-dialog::backdrop { background: rgba(15, 23, 42, .45); }
+.dialog-frame { display: flex; flex-direction: column; height: 100%; }
+.dialog-header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: .6rem .75rem .6rem 1.25rem; border-bottom: 1px solid var(--line);
+}
+.icon-button {
+  border: 0; background: none; font: inherit; font-size: 1.1rem; line-height: 1;
+  padding: .4rem .5rem; border-radius: var(--radius); cursor: pointer; color: var(--muted);
+}
+.icon-button:hover { background: var(--hover); color: var(--fg); }
+.dialog-body { flex: 1; min-height: 0; padding: 1rem 1.25rem; }
+.dialog-body > .file-browser { height: 100%; }
 
 /* ---------- toolbar ---------- */
 .file-browser { position: relative; display: flex; flex-direction: column; gap: .75rem; }
@@ -37,6 +60,8 @@ a:hover { text-decoration: underline; }
   background: #f6f8fa; font: inherit; cursor: pointer;
 }
 .button:hover { background: var(--hover); }
+.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.button.primary:hover { background: #0860c4; }
 .link-button { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
 
 .banner {
@@ -46,7 +71,10 @@ a:hover { text-decoration: underline; }
 
 /* ---------- listing ----------
    Rows are a CSS grid, not a <table>: containment (content-visibility) has no effect on table rows. */
-.table { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.table { border: 1px solid var(--line); border-radius: var(--radius); overflow: auto; flex: 1; min-height: 0; }
+/* Only the list scrolls; its header row stays put. Header and rows share one scroll container, so the scrollbar
+   never shifts the columns out of line. */
+.table > :first-child { position: sticky; top: 0; z-index: 1; }
 .row {
   display: grid; grid-template-columns: minmax(0, 1fr) 7rem 12rem;
   align-items: center; border-top: 1px solid var(--line);
@@ -95,6 +123,8 @@ a:hover { text-decoration: underline; }
 }
 
 @media (max-width: 640px) {
+  .browser-dialog { width: 100vw; height: 100dvh; border-radius: 0; }
+  .dialog-body { padding: .75rem; }
   .row { grid-template-columns: minmax(0, 1fr) 6rem; }
   .table.searching .row { grid-template-columns: minmax(0, 1fr) 6rem; }
   .cell.modified, .cell.folder, .row.head .cell:nth-child(2):not(.size) { display: none; }

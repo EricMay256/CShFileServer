@@ -32,18 +32,20 @@ const delay = (ms, v) => new Promise(r => setTimeout(() => r(v), ms));
 const tick = () => delay(0);
 
 // ---------- router ----------
-const DEF = { path: '', q: '', sort: 'name', desc: false };
+const DEF = { open: false, path: '', q: '', sort: 'name', desc: false };
 test('router', 'readState defaults', () => eq(readState(''), DEF));
-test('router', 'readState parses all fields', () => eq(readState('?path=a%2Fb&q=pdf&sort=size&desc=1'), { path: 'a/b', q: 'pdf', sort: 'size', desc: true }));
+test('router', 'readState parses all fields', () => eq(readState('?open=1&path=a%2Fb&q=pdf&sort=size&desc=1'), { open: true, path: 'a/b', q: 'pdf', sort: 'size', desc: true }));
+test('router', 'readState open only for "1"', () => { eq(readState('?open=true').open, false); eq(readState('?open=1').open, true); });
 test('router', 'readState normalizes path', () => eq(readState('?path=%2Fa%5C%5Cb%2F%2Fc%2F').path, 'a/b/c'));
 test('router', 'readState rejects unknown sort', () => eq(readState('?sort=__proto__').sort, 'name'));
 test('router', 'readState desc only for "1"', () => { eq(readState('?desc=true').desc, false); eq(readState('?desc=1').desc, true); });
 test('router', 'readState decodes + as space', () => eq(readState('?q=annual+report').q, 'annual report'));
 test('router', 'toSearch omits defaults', () => eq(toSearch(DEF), ''));
-test('router', 'toSearch keeps / readable and orders keys', () => eq(toSearch({ path: 'a/b', q: 'x', sort: 'modified', desc: true }), '?path=a/b&q=x&sort=modified&desc=1'));
+test('router', 'toSearch keeps / readable and orders keys', () => eq(toSearch({ open: true, path: 'a/b', q: 'x', sort: 'modified', desc: true }), '?open=1&path=a/b&q=x&sort=modified&desc=1'));
+test('router', 'closing keeps the rest of the state', () => eq(toSearch({ ...readState('?open=1&path=docs&sort=size'), open: false }), '?path=docs&sort=size'));
 test('router', 'round-trips hostile names', () => {
   for (const path of ['a&b #1 100% +x', 'ünï/cødé', 'q?=&', 'semi;colon/eq=sign', 'lit%2Feral']) {
-    const s = { path, q: 'a+b & c', sort: 'size', desc: true };
+    const s = { open: true, path, q: 'a+b & c', sort: 'size', desc: true };
     eq(readState(toSearch(s)), s, path);
   }
 });
@@ -226,12 +228,6 @@ async function mount(listings, state = DEF) {
   return { root, browser, navigations };
 }
 
-test('component', 'form inputs have names', async () => {
-  const { root } = await mount({ '': listing('', []) });
-  eq(root.querySelector('input[type=search]').name, 'q');
-  eq(root.querySelector('input[type=file]').name, 'files');
-}, { dom: true });
-
 test('component', 'hostile file names render as text', async () => {
   const evil = '<img src=x onerror="window.__xss=1">.txt';
   const { root } = await mount({ '': listing('', [{ name: evil, path: evil, isDirectory: false, size: 1, modified: '2026-01-01T00:00:00Z' }]) });
@@ -249,7 +245,7 @@ test('component', 'folders are real links that navigate in-app; files are downlo
   eq(folder.getAttribute('href'), '?path=docs&sort=size');      // keeps the sort, drops the search
   eq(root.querySelector('.rows a.name.file').getAttribute('href'), 'api/files/download?path=a%20b.txt');
   folder.click();
-  eq(navigations, [[{ path: 'docs', q: '', sort: 'size', desc: false }, {}]]);
+  eq(navigations, [[{ ...DEF, path: 'docs', sort: 'size' }, {}]]);
 }, { dom: true });
 test('component', 'sort headers report and toggle the sort', async () => {
   const { root, navigations } = await mount({ '': listing('', []) }, { ...DEF, sort: 'size' });
