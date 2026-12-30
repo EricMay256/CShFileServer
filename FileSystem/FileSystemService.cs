@@ -9,7 +9,7 @@ namespace TestProject.FileSystem;
 /// first; results contain virtual paths only. Knows nothing about HTTP. After each successful change it tells
 /// <see cref="FolderStats"/> exactly what changed, so recursive totals stay current without rescanning.
 /// </summary>
-public sealed class FileSystemService(PathGuard guard, FileBrowserOptions options, FolderStats? stats = null)
+public sealed class FileSystemService(PathGuard guard, FileBrowserOptions options, FolderStats? stats = null, SearchThrottle? searches = null)
 {
     // Same visibility policy as FileSearch: no hidden/system entries, and links are neither shown nor followed.
     private static readonly EnumerationOptions ListingOptions = new()
@@ -46,10 +46,14 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
         return new DirectoryListing(dir.Virtual, entries, entries.Count - files.Count, files.Count, files.Sum(f => f.Size), stats?.Get(dir.Virtual));
     }
 
-    /// <summary>Recursive name search below <paramref name="path"/>; <paramref name="limit"/> is clamped to the configured maximum.</summary>
-    public SearchResponse Search(string? path, string term, int? limit, CancellationToken ct)
+    /// <summary>
+    /// Recursive name search below <paramref name="path"/>; <paramref name="limit"/> is clamped to the configured
+    /// maximum. Waits for a free slot first (FileBrowser:MaxConcurrentSearches), so a burst can't saturate the disk.
+    /// </summary>
+    public async Task<SearchResponse> SearchAsync(string? path, string term, int? limit, CancellationToken ct)
     {
         var dir = ResolveExistingDirectory(path);
+        using var slot = searches is null ? null : await searches.EnterAsync(ct);
         var cappedLimit = Math.Clamp(limit ?? options.MaxSearchResults, 1, options.MaxSearchResults);
 
         var result = FileSearch.Find(dir.Physical, term, cappedLimit, ct);

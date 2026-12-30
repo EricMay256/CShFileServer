@@ -384,6 +384,24 @@ test('component', 'deleting a folder says what is inside it', async () => {
   eq(asked.items, ['archive/ (12 files, 3 folders, 4.2 KB)']);
 }, { dom: true });
 
+test('component', 'a big folder keeps only a window of rows in the DOM, yet every entry stays selectable', async () => {
+  const many = Array.from({ length: 5000 }, (_, i) => file(`f-${String(i).padStart(4, '0')}.txt`, i));
+  const { root } = await mount({ '': listing('', many) });
+  const inDom = root.querySelectorAll('.rows .row').length;
+  ok(inDom > 0 && inDom < 100, `${inDom} rows in the DOM`);
+  eq(root.querySelector('.table').getAttribute('aria-rowcount'), '5001');                 // header + every entry
+  eq(root.querySelector('.rows .row').getAttribute('aria-rowindex'), '2');
+  root.querySelector('.select-all').click();
+  eq(root.querySelector('.selection-count').textContent, `${(5000).toLocaleString()} items selected`);
+}, { dom: true });
+
+test('component', 'a small folder renders every row', async () => {
+  const few = Array.from({ length: 300 }, (_, i) => file(`f-${i}.txt`));
+  const { root } = await mount({ '': listing('', few) });
+  eq(root.querySelectorAll('.rows .row').length, 300);
+  ok(!root.querySelector('.table').classList.contains('virtual'));
+}, { dom: true });
+
 test('dialogs', 'name helpers keep the extension', () => {
   eq([nameSelection('report.pdf', false), nameSelection('.gitignore', false), nameSelection('v1.2', true)], [[0, 6], [0, 10], [0, 4]]);
   eq([copyName('report.pdf', false), copyName('docs', true), copyName('.env', false)], ['report (copy).pdf', 'docs (copy)', '.env (copy)']);

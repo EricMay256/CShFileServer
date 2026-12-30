@@ -22,6 +22,9 @@ public sealed class FileBrowserOptions
     [Range(1, long.MaxValue)] public long MaxUploadBytes { get; set; } = 200_000_000;
 
     [Range(1, 10_000)] public int MaxSearchResults { get; set; } = 1_000;
+
+    /// <summary>Recursive searches running at once, across all clients; more wait their turn (or are cancelled).</summary>
+    [Range(1, 64)] public int MaxConcurrentSearches { get; set; } = 4;
 }
 
 public static class FileBrowserOptionsRegistration

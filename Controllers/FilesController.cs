@@ -21,8 +21,8 @@ public sealed class FilesController(FileSystemService files) : ControllerBase
 
     /// <summary>GET api/files/search?path=a&amp;q=needle&amp;limit=100 — recursive, case-insensitive name search.</summary>
     [HttpGet("search")]
-    public SearchResponse Search(string? path, [Required] string q, int? limit, CancellationToken ct)
-        => files.Search(path, q, limit, ct);
+    public Task<SearchResponse> Search(string? path, [Required] string q, int? limit, CancellationToken ct)
+        => files.SearchAsync(path, q, limit, ct);
 
     /// <summary>GET api/files/download?path=a/b.txt — always an attachment, never rendered inline.</summary>
     [HttpGet("download")]

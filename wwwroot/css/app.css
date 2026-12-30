@@ -130,6 +130,8 @@ a:hover { text-decoration: underline; }
   contain-intrinsic-size: auto 2.3rem;
 }
 .rows .row:hover { background: var(--hover); }
+/* Windowed rendering (big folders): fixed row height, so row i sits at i * height between two spacers. */
+.table.virtual .rows .row { height: 2.3rem; }
 .cell { padding: .45rem .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cell.size { text-align: right; font-variant-numeric: tabular-nums; }
 .cell.modified { color: var(--muted); }

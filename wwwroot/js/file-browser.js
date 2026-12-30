@@ -19,6 +19,10 @@ const SORT_COLUMNS = [
   { key: 'modified', label: 'Modified' },
 ];
 const LISTING_CACHE_SIZE = 20;
+// Above this many rows only the rows near the viewport exist in the DOM (measured: 100k plain rows took 1 s to
+// render and scrolled at ~3 fps). Below it, every row is real: find-in-page and tabbing through all rows work.
+const VIRTUAL_THRESHOLD = 1000;
+const OVERSCAN = 20;                // rows kept above and below the visible ones, so fast scrolling doesn't show gaps
 
 /**
  * @param {HTMLElement} root the element to render into (its contents are replaced)
@@ -37,6 +41,10 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
   let selectionKey = null;          // the view the selection belongs to: navigating elsewhere clears it
   let operationRunning = false;     // a delete/move/copy/rename is in progress
   let countingTimer = null;         // re-fetches the view while the server is still counting folder totals
+  let sorted = [];                  // the view's entries in display order (sorted once per render, not per scroll)
+  let windowFirst = -1, windowLast = -1;   // the rows currently in the DOM when virtual
+  let rowHeight = 0;                // measured once from a real row
+  let windowQueued = false;
 
   // One request at a time for the main view: navigating away cancels a pending search, and vice versa.
   const loadView = latestOnly((s, signal) => s.q ? api.searchFiles(s.path, s.q, signal) : api.listFolder(s.path, signal));
@@ -74,6 +82,9 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
   // ---------- events (delegated: rows come and go, the listeners stay) ----------
   root.addEventListener('click', onClick);
   root.addEventListener('change', onSelectionChange);
+  // Windowed rendering follows scrolling and resizing (at most once per frame).
+  table.addEventListener('scroll', queueWindow, { passive: true });
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(queueWindow).observe(table);
   const commitSearch = debounce(q => {
     if (q === state.q) return;
     // The first keystroke of a search pushes (so Back returns to the folder); refinements replace that entry.
@@ -110,6 +121,7 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
     if (key !== selectionKey) {             // another folder or search: what was selected isn't on screen anymore
       selected.clear();
       selectionKey = key;
+      table.scrollTop = 0;                  // and start it at the top
     }
     if (view?.key === key && view.kind !== 'error') renderView();   // only the sort changed: no request
     else fetchView(next, key);
@@ -173,15 +185,28 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
       return;
     }
 
+    performance.mark('fb:render:start');      // User Timing: visible in DevTools' Performance panel and to the perf script
     const entries = currentEntries();
-    for (const path of selected) if (!entries.some(e => e.path === path)) selected.delete(path);   // gone after a refresh
-    const rows = [...entries].sort(comparator(state.sort, state.desc)).map(e => entryRow(e, searching));
-    body.replaceChildren(...(rows.length ? rows : [messageRow(searching
-      ? `No names contain “${state.q}”${state.path ? ` in /${state.path}` : ''}.`
-      : 'This folder is empty. Drop files here to upload.')]));
+    const present = new Set(entries.map(e => e.path));
+    for (const path of selected) if (!present.has(path)) selected.delete(path);   // gone after a refresh
+    sorted = [...entries].sort(comparator(state.sort, state.desc));
+    const virtual = sorted.length > VIRTUAL_THRESHOLD;
+    table.classList.toggle('virtual', virtual);
+    table.setAttribute('aria-rowcount', String(sorted.length + 1));   // screen readers hear the real size, header included
+    if (!sorted.length) {
+      body.replaceChildren(messageRow(searching
+        ? `No names contain “${state.q}”${state.path ? ` in /${state.path}` : ''}.`
+        : 'This folder is empty. Drop files here to upload.'));
+    } else if (virtual) {
+      windowFirst = windowLast = -1;
+      renderWindow();
+    } else {
+      body.replaceChildren(rowsFragment(0, sorted.length));
+    }
     status.textContent = searching ? searchStatus(view.data) : listingStatus(view.data);
     updateSelection();
     pollWhileCounting();
+    performance.measure('fb:render', 'fb:render:start');
   }
 
   /** The entries on screen (listing or search hits); [] while loading or after an error. */
@@ -204,12 +229,56 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
     }));
   }
 
-  function entryRow(entry, searching) {
+  /** Rows first..last-1 of `sorted`, built into one fragment: one DOM insertion, and no argument-count limit. */
+  function rowsFragment(first, last) {
+    const searching = view.kind === 'search';
+    const fragment = document.createDocumentFragment();
+    for (let i = first; i < last; i++) fragment.append(entryRow(sorted[i], searching, i));
+    return fragment;
+  }
+
+  // Coalesce scroll and resize events into one redraw per frame.
+  function queueWindow() {
+    if (windowQueued || !table.classList.contains('virtual')) return;
+    windowQueued = true;
+    requestAnimationFrame(() => { windowQueued = false; renderWindow(); });
+  }
+
+  /**
+   * Windowed rendering: only the rows near the viewport exist, between two spacers that keep the scrollbar honest.
+   * Rows have a fixed height in this mode (CSS), so row i is at i * rowHeight.
+   */
+  function renderWindow() {
+    if (!table.classList.contains('virtual') || !sorted.length) return;
+    if (!rowHeight) {
+      const probe = entryRow(sorted[0], view.kind === 'search', 0);
+      body.replaceChildren(probe);
+      rowHeight = probe.getBoundingClientRect().height;      // 0 while hidden (dialog closed): measured again next time
+      windowFirst = windowLast = -1;                         // the probe replaced the rows: always redraw below
+    }
+    const height = rowHeight || 37;
+    // How far the rows' top is from the top of the scrolled content (the sticky header sits above it).
+    const rowsTop = body.getBoundingClientRect().top - table.getBoundingClientRect().top + table.scrollTop;
+    const scrolled = Math.max(0, table.scrollTop - rowsTop);
+    const first = Math.max(0, Math.floor(scrolled / height) - OVERSCAN);
+    const last = Math.min(sorted.length, Math.ceil((scrolled + table.clientHeight) / height) + OVERSCAN);
+    if (first === windowFirst && last === windowLast) return;
+    windowFirst = first;
+    windowLast = last;
+    const spacer = rows => {
+      const el = h('div', { class: 'spacer', 'aria-hidden': 'true' });
+      el.style.height = `${rows * height}px`;               // CSSOM, not a style attribute: allowed by the CSP
+      return el;
+    };
+    body.replaceChildren(spacer(first), rowsFragment(first, last), spacer(sorted.length - last));
+  }
+
+  function entryRow(entry, searching, index) {
     const name = entry.isDirectory
       ? folderLink(entry.path, entry.name, 'name dir')
       : h('a', { class: 'name file', href: api.downloadUrl(entry.path), download: entry.name }, entry.name);
     const folder = parentPath(entry.path);
-    return h('div', { class: 'row', role: 'row' },
+    return h('div', { class: 'row', role: 'row', 'aria-rowindex': index + 2 },   // 1 is the header row
       h('div', { class: 'cell select', role: 'cell' },
         h('input', { type: 'checkbox', class: 'select-box', 'aria-label': `Select ${entry.name}`, checked: selected.has(entry.path), dataset: { path: entry.path } })),
       h('div', { class: 'cell name', role: 'cell' }, name),
@@ -312,7 +381,7 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
 
   // ---------- selection and rename / move / copy / delete ----------
 
-  // Keep the selection set and the visible checkboxes in sync.
+  // Select all applies to the full result set, including rows outside the viewport.
   function onSelectionChange(e) {
     if (e.target.matches('.select-box')) {
       if (e.target.checked) selected.add(e.target.dataset.path);
