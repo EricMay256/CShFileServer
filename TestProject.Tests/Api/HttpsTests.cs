@@ -17,7 +17,7 @@ public sealed class HttpsTests : IDisposable
     public async Task Http_redirects_to_the_bound_https_port()
     {
         var app = FileBrowserApp.Build(
-            [$"--contentRoot={_t.Dir("app")}", $"--FileBrowser:RootPath={_t.Dir("root")}", "--urls=https://127.0.0.1:0;http://127.0.0.1:0", "--Logging:LogLevel:Default=None"]);
+            [$"--contentRoot={_t.Dir("app")}", $"--FolderStats:StateDirectory={_t.Dir("state")}", $"--FileBrowser:RootPath={_t.Dir("root")}", "--urls=https://127.0.0.1:0;http://127.0.0.1:0", "--Logging:LogLevel:Default=None"]);
         await using var _ = app;
         try
         {

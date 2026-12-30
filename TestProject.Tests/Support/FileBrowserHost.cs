@@ -73,6 +73,8 @@ internal sealed class FileBrowserHost : IAsyncDisposable
             // app's own appsettings*.json, copied into this project's output, is never loaded.
             $"--contentRoot={tree.Dir("app")}",
             $"--FileBrowser:RootPath={root}",
+            $"--FolderStats:StateDirectory={tree.Dir("state")}",   // never the user's real app-data folder
+            "--FolderStats:SaveDelay=00:00:00.200",
             "--urls=http://127.0.0.1:0",
             "--Logging:LogLevel:Default=Warning",
             .. settings.Select(s => $"--FileBrowser:{s}"),

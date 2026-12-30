@@ -6,9 +6,10 @@ namespace TestProject.FileSystem;
 
 /// <summary>
 /// The file-system operations behind the API. Every client path goes through <see cref="PathGuard"/>
-/// first; results contain virtual paths only. Knows nothing about HTTP.
+/// first; results contain virtual paths only. Knows nothing about HTTP. After each successful change it tells
+/// <see cref="FolderStats"/> exactly what changed, so recursive totals stay current without rescanning.
 /// </summary>
-public sealed class FileSystemService(PathGuard guard, FileBrowserOptions options)
+public sealed class FileSystemService(PathGuard guard, FileBrowserOptions options, FolderStats? stats = null)
 {
     // Same visibility policy as FileSearch: no hidden/system entries, and links are neither shown nor followed.
     private static readonly EnumerationOptions ListingOptions = new()
@@ -29,7 +30,8 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
                 Join(dir.Virtual, e.FileName.ToString()),
                 e.IsDirectory,
                 e.IsDirectory ? 0 : e.Length,
-                e.LastWriteTimeUtc),
+                e.LastWriteTimeUtc,
+                e.IsDirectory ? stats?.Get(Join(dir.Virtual, e.FileName.ToString())) : null),
             ListingOptions)
         {
             ShouldIncludePredicate = (ref FileSystemEntry _) =>
@@ -41,7 +43,7 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
 
         var entries = enumerable.ToList();
         var files = entries.Where(e => !e.IsDirectory).ToList();
-        return new DirectoryListing(dir.Virtual, entries, entries.Count - files.Count, files.Count, files.Sum(f => f.Size));
+        return new DirectoryListing(dir.Virtual, entries, entries.Count - files.Count, files.Count, files.Sum(f => f.Size), stats?.Get(dir.Virtual));
     }
 
     /// <summary>Recursive name search below <paramref name="path"/>; <paramref name="limit"/> is clamped to the configured maximum.</summary>
@@ -54,7 +56,11 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
 
         // FileSearch reports paths relative to where it started; clients need them relative to the root.
         // Same shape as a listing entry, so the client renders and sorts search results with the same code.
-        var hits = result.Hits.Select(h => new FileEntry(h.Name, Join(dir.Virtual, h.RelativePath), h.IsDirectory, h.Size, h.Modified)).ToList();
+        var hits = result.Hits.Select(h =>
+        {
+            var hitPath = Join(dir.Virtual, h.RelativePath);
+            return new FileEntry(h.Name, hitPath, h.IsDirectory, h.Size, h.Modified, h.IsDirectory ? stats?.Get(hitPath) : null);
+        }).ToList();
         return new SearchResponse(hits, result.Truncated);
     }
 
@@ -77,6 +83,7 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
         var name = SafeFileName.Validate(clientFileName);
         var dest = guard.Resolve(Join(dir.Virtual, name));   // defense in depth: re-check containment on the final path
 
+        using var hold = stats?.Hold(dir.Virtual);                        // until the totals know about it
         // Dot prefix hides it on Unix; the Hidden attribute hides it on Windows. Both keep it out of List/Search.
         var temp = Path.Join(dir.Physical, $".{Guid.NewGuid():N}.upload");
         try
@@ -111,6 +118,7 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
         }
 
         var saved = new FileInfo(dest.Physical);
+        stats?.FileAdded(dir.Virtual, saved.Length);
         return new FileEntry(saved.Name, dest.Virtual, false, saved.Length, saved.LastWriteTimeUtc);
     }
 
@@ -123,10 +131,13 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
         EnsureWritable();
         var target = ResolveVisible(path);
         if (target.Virtual.Length == 0) throw new CannotModifyRootException();
+        using var hold = stats?.Hold(ParentOf(target.Virtual), target.Virtual);
 
         if (File.Exists(target.Physical))
         {
+            var size = new FileInfo(target.Physical).Length;
             File.Delete(target.Physical);
+            stats?.FileRemoved(ParentOf(target.Virtual), size);
             return;
         }
         if (!Directory.Exists(target.Physical)) throw new EntryNotFoundException(target.Virtual);
@@ -136,6 +147,7 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
         if (visible > 0 && !recursive) throw new FolderNotEmptyException(target.Virtual);
         // Safe to recurse: the scan just showed there are no links inside to follow.
         Directory.Delete(target.Physical, recursive: true);
+        stats?.FolderRemoved(target.Virtual);
     }
 
     /// <summary>
@@ -147,6 +159,7 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
         EnsureWritable();
         var (source, dest) = ResolveTransfer(path, destinationFolder, newName);
         if (dest.Virtual == source.Virtual) return Describe(source);      // already there: nothing to do
+        using var hold = stats?.Hold(ParentOf(source.Virtual), ParentOf(dest.Virtual), source.Virtual);
 
         try
         {
@@ -157,7 +170,15 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
         {
             throw new EntryExistsException(dest.Virtual);
         }
-        return Describe(dest);
+
+        var moved = Describe(dest);
+        if (moved.IsDirectory) stats?.FolderMoved(source.Virtual, dest.Virtual);
+        else if (ParentOf(source.Virtual) != ParentOf(dest.Virtual))
+        {
+            stats?.FileRemoved(ParentOf(source.Virtual), moved.Size);
+            stats?.FileAdded(ParentOf(dest.Virtual), moved.Size);
+        }
+        return Describe(dest);                                            // again: totals now reflect the move
     }
 
     /// <summary>
@@ -171,6 +192,7 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
         EnsureWritable();
         var (source, dest) = ResolveTransfer(path, destinationFolder, newName);
         if (Path.Exists(dest.Physical)) throw new EntryExistsException(dest.Virtual);   // before copying gigabytes
+        using var hold = stats?.Hold(ParentOf(dest.Virtual));
 
         var temp = Path.Join(Path.GetDirectoryName(dest.Physical), $".{Guid.NewGuid():N}.copy");
         var skipped = 0;
@@ -202,6 +224,9 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
             if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
             else File.Delete(temp);
         }
+        var copy = Describe(dest);
+        if (copy.IsDirectory) stats?.FolderCopied(source.Virtual, dest.Virtual);
+        else stats?.FileAdded(ParentOf(dest.Virtual), copy.Size);
         return new CopyResult(Describe(dest), skipped);
     }
 
@@ -342,11 +367,14 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
         return path.Equals(folder, comparison) || path.StartsWith(folder + "/", comparison);
     }
 
-    private static FileEntry Describe(ResolvedPath entry)
+    private FileEntry Describe(ResolvedPath entry)
     {
         FileSystemInfo info = Directory.Exists(entry.Physical) ? new DirectoryInfo(entry.Physical) : new FileInfo(entry.Physical);
-        return new FileEntry(info.Name, entry.Virtual, info is DirectoryInfo, info is FileInfo f ? f.Length : 0, info.LastWriteTimeUtc);
+        return new FileEntry(info.Name, entry.Virtual, info is DirectoryInfo, info is FileInfo f ? f.Length : 0, info.LastWriteTimeUtc,
+            info is DirectoryInfo ? stats?.Get(entry.Virtual) : null);
     }
+
+    private static string ParentOf(string virtualPath) => virtualPath.LastIndexOf('/') is var i and >= 0 ? virtualPath[..i] : "";
 
     private static void Unhide(string physicalPath)
     {

@@ -27,7 +27,7 @@ const LISTING_CACHE_SIZE = 20;
  * @returns {{ show(state): void, refresh(): void, showError(message: string, details?: string[]): void, focusSearch(): void, readonly busy: boolean }}
  *   busy: an upload or a delete/move/copy is still running.
  */
-export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = realDialogs, searchDelayMs = 250 }) {
+export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = realDialogs, searchDelayMs = 250, countingPollMs = 1500 }) {
   let state = null;          // what the host says we should show (normally: what the URL says)
   let view = null;           // { key, kind: 'listing' | 'search' | 'error', data?, error? } for the current state
   const listingCache = new Map();   // path -> DirectoryListing, most recently used last
@@ -36,6 +36,7 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
   const selected = new Set();       // paths of selected entries in the current view
   let selectionKey = null;          // the view the selection belongs to: navigating elsewhere clears it
   let operationRunning = false;     // a delete/move/copy/rename is in progress
+  let countingTimer = null;         // re-fetches the view while the server is still counting folder totals
 
   // One request at a time for the main view: navigating away cancels a pending search, and vice versa.
   const loadView = latestOnly((s, signal) => s.q ? api.searchFiles(s.path, s.q, signal) : api.listFolder(s.path, signal));
@@ -180,6 +181,7 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
       : 'This folder is empty. Drop files here to upload.')]));
     status.textContent = searching ? searchStatus(view.data) : listingStatus(view.data);
     updateSelection();
+    pollWhileCounting();
   }
 
   /** The entries on screen (listing or search hits); [] while loading or after an error. */
@@ -212,7 +214,7 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
         h('input', { type: 'checkbox', class: 'select-box', 'aria-label': `Select ${entry.name}`, checked: selected.has(entry.path), dataset: { path: entry.path } })),
       h('div', { class: 'cell name', role: 'cell' }, name),
       searching && h('div', { class: 'cell folder', role: 'cell' }, folderLink(folder, `/${folder}`)),
-      h('div', { class: 'cell size', role: 'cell' }, entry.isDirectory ? '' : formatBytes(entry.size)),
+      entry.isDirectory ? folderSizeCell(entry.totals) : h('div', { class: 'cell size', role: 'cell' }, formatBytes(entry.size)),
       h('div', { class: 'cell modified', role: 'cell', title: entry.modified }, formatDate(entry.modified)));
   }
 
@@ -226,8 +228,36 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
     return h('a', { class: className, href, dataset: { nav: path } }, text);
   }
 
+  /** A folder's size is everything below it; the tooltip says how many files and folders that is. */
+  function folderSizeCell(totals) {
+    if (!totals) return h('div', { class: 'cell size', role: 'cell' });
+    const what = `${count(totals.files, 'file')}, ${count(totals.folders, 'folder')} inside`;
+    return h('div', { class: `cell size folder-size${totals.complete ? '' : ' counting'}`, role: 'cell',
+      title: totals.complete ? what : `Still counting: ${what} so far` }, formatBytes(totals.bytes));
+  }
+
+  /** "Folder contents: 2 folders, 3 files · 1.2 KB · in all: 40 files, 6 folders, 3.4 MB". */
+  function totalsText(totals) {
+    if (!totals) return '';
+    const all = `in all: ${count(totals.files, 'file')}, ${count(totals.folders, 'folder')}, ${formatBytes(totals.bytes)}`;
+    return totals.complete ? ` · ${all}` : ` · ${all} so far (still counting…)`;
+  }
+
+  /**
+   * While the server is still counting (a fresh start, or a big folder that just appeared), fetch the view again
+   * every so often; a navigation replaces the timer.
+   */
+  function pollWhileCounting() {
+    clearTimeout(countingTimer);
+    const entries = currentEntries();
+    const counting = view?.data?.totals?.complete === false || entries.some(e => e.totals && !e.totals.complete);
+    if (!counting) return;
+    const key = view.key;
+    countingTimer = setTimeout(() => { if (view?.key === key && !operationRunning) refresh(); }, countingPollMs);
+  }
+
   function listingStatus(listing) {
-    return `${count(listing.directoryCount, 'folder')}, ${count(listing.fileCount, 'file')} · ${formatBytes(listing.totalBytes)}`;
+    return `${count(listing.directoryCount, 'folder')}, ${count(listing.fileCount, 'file')} · ${formatBytes(listing.totalBytes)}${totalsText(listing.totals)}`;
   }
 
   function searchStatus(result) {
@@ -337,14 +367,18 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
   }
 
   async function planDelete(items) {
-    const preview = items.slice(0, 6).map(i => (i.isDirectory ? `${i.name}/` : i.name))
+    // Say what a folder holds before it goes: "archive/ (12 files, 3 folders, 4.2 MB)".
+    const describeItem = i => !i.isDirectory ? i.name
+      : i.totals ? `${i.name}/ (${count(i.totals.files, 'file')}, ${count(i.totals.folders, 'folder')}, ${formatBytes(i.totals.bytes)})`
+        : `${i.name}/`;
+    const preview = items.slice(0, 6).map(describeItem)
       .concat(items.length > 6 ? [`…and ${items.length - 6} more`] : []);
     const confirmed = await dialogs.confirmDialog({
       title: `Delete ${describe(items)}?`,
       message: items.some(i => i.isDirectory)
         ? "Folders are deleted with everything in them. This can't be undone."
         : "This can't be undone.",
-      items: items.length > 1 ? preview : [],
+      items: items.length > 1 || items[0].isDirectory ? preview : [],
       confirmLabel: 'Delete',
       danger: true,
     });

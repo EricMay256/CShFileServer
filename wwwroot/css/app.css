@@ -133,6 +133,8 @@ a:hover { text-decoration: underline; }
 .cell { padding: .45rem .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cell.size { text-align: right; font-variant-numeric: tabular-nums; }
 .cell.modified { color: var(--muted); }
+.cell.folder-size { color: var(--muted); }
+.cell.folder-size.counting::after { content: "…"; }
 .row.head .cell.size { text-align: right; }
 .row.message { display: block; }
 .row.message .cell { color: var(--muted); white-space: normal; }

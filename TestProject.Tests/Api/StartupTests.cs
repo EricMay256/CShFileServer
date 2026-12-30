@@ -29,7 +29,8 @@ public sealed class StartupTests : IDisposable
         });
 
     private Microsoft.AspNetCore.Builder.WebApplication Build(params string[] args)
-        => FileBrowserApp.Build([.. args, $"--contentRoot={_app}", "--urls=http://127.0.0.1:0", "--Logging:LogLevel:Default=None"]);
+        => FileBrowserApp.Build([.. args, $"--contentRoot={_app}", $"--FolderStats:StateDirectory={_t.Dir("state")}",
+            "--urls=http://127.0.0.1:0", "--Logging:LogLevel:Default=None"]);
 
     [Fact]
     public async Task Missing_root_setting()

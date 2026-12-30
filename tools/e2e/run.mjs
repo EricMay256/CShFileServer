@@ -26,7 +26,7 @@ writeFileSync(uploadFile, 'uploaded by the end-to-end checks\n');
 let app, browser, page;
 try {
   console.log('Starting the app (dotnet run) and a headless browser…');
-  app = await startApp({ port: Number(process.env.E2E_APP_PORT ?? 5197), root });
+  app = await startApp({ port: Number(process.env.E2E_APP_PORT ?? 5197), root, stateDirectory: join(work, 'state') });
   browser = await startBrowser({ port: Number(process.env.E2E_DEBUG_PORT ?? 9333) });
   page = await connect(browser.port);
 

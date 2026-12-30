@@ -41,10 +41,12 @@ function killTree(child) {
 }
 
 /** `dotnet run` against a given root on a given port (no launch profile: plain HTTP, no browser window). */
-export async function startApp({ port, root }) {
+export async function startApp({ port, root, stateDirectory = mkdtempSync(join(tmpdir(), 'tp-e2e-state-')) }) {
   const child = spawn('dotnet', [
     'run', '--project', join(projectDir, 'TestProject.csproj'), '--no-launch-profile', '--',
     `--urls=http://127.0.0.1:${port}`, `--FileBrowser:RootPath=${root}`,
+    // Saved folder totals go next to the temporary root, never into the user's app-data folder.
+    `--FolderStats:StateDirectory=${stateDirectory}`,
   ], { cwd: projectDir, stdio: ['ignore', 'pipe', 'pipe'], detached: !windows, env: { ...process.env, ASPNETCORE_ENVIRONMENT: 'Development' } });
   let log = '';
   child.stdout.on('data', d => { log += d; });
@@ -127,7 +129,8 @@ export async function connect(debugPort) {
     },
     /**
      * Trusted key press (isTrusted), so the browser's own handling applies (Esc closing a dialog, Enter submitting a
-     * form). Enter must carry text "": without it the browser treats it as a non-character key and doesn't submit.
+     * form). Enter must carry text "
+": without it the browser treats it as a non-character key and doesn't submit.
      */
     async key(key) {
       const text = key === 'Enter' ? String.fromCharCode(13) : undefined;

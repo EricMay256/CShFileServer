@@ -333,6 +333,57 @@ test('component', 'rename sends the new name to the same folder', async () => {
   eq(api.calls.filter(c => c[0] === 'moveEntry'), [['moveEntry', 'docs/report.pdf', 'docs', 'final.pdf']]);
 }, { dom: true });
 
+const totals$ = (bytes, files, folders, complete = true) => ({ bytes, files, folders, complete });
+
+test('sort', 'folders sort by everything inside them once counted', () => {
+  const list = [
+    { ...folder('small'), totals: totals$(10, 1, 0) },
+    { ...folder('big'), totals: totals$(5000, 9, 2) },
+    { ...folder('uncounted') },
+    file('f.txt', 100),
+  ];
+  eq(names('size', true, list), ['big', 'small', 'uncounted', 'f.txt']);
+});
+
+test('component', 'folders show their total size; the status adds totals for the whole folder', async () => {
+  const docs = { ...folder('docs'), totals: totals$(2048, 3, 1) };
+  const root = { ...listing('', [docs, file('a.txt', 10)]), totals: totals$(2058, 4, 2) };
+  const { root: el } = await mount({ '': root });
+  const cell = el.querySelector('.cell.folder-size');
+  eq(cell.textContent, '2.0 KB');
+  eq(cell.title, '3 files, 1 folder inside');
+  eq(el.querySelector('.status').textContent, '1 folder, 1 file · 10 B · in all: 4 files, 2 folders, 2.0 KB');
+}, { dom: true });
+
+test('component', 'while the server is still counting, the view refreshes itself', async () => {
+  const counting = { ...listing('', [{ ...folder('docs'), totals: totals$(10, 1, 0, false) }]), totals: totals$(10, 1, 1, false) };
+  const api = fakeApi({ '': counting });
+  const host = document.createElement('div');
+  host.hidden = true;
+  document.body.append(host);
+  const browser = createFileBrowser(host, { api, dialogs: answering(), onNavigate: () => {}, countingPollMs: 20 });
+  browser.show(DEF);
+  await delay(120);
+  ok(api.calls.filter(c => c[0] === 'listFolder').length >= 3, 'fetched again while counting');
+  ok(host.querySelector('.status').textContent.includes('still counting'));
+  ok(host.querySelector('.cell.folder-size.counting'));
+  browser.show({ ...DEF, path: 'gone' });                // navigating away stops the polling
+  await delay(60);
+  const after = api.calls.length;
+  await delay(80);
+  eq(api.calls.length, after, 'no more polling after leaving');
+}, { dom: true });
+
+test('component', 'deleting a folder says what is inside it', async () => {
+  let asked;
+  const listings = { '': listing('', [{ ...folder('archive'), totals: totals$(4321, 12, 3) }]) };
+  const { root } = await mount(listings, DEF, { dialogs: { ...answering({ confirm: false }), confirmDialog: async o => { asked = o; return false; } } });
+  select(root, 'archive');
+  root.querySelector('button[data-action=delete]').click();
+  await delay(10);
+  eq(asked.items, ['archive/ (12 files, 3 folders, 4.2 KB)']);
+}, { dom: true });
+
 test('dialogs', 'name helpers keep the extension', () => {
   eq([nameSelection('report.pdf', false), nameSelection('.gitignore', false), nameSelection('v1.2', true)], [[0, 6], [0, 10], [0, 4]]);
   eq([copyName('report.pdf', false), copyName('docs', true), copyName('.env', false)], ['report (copy).pdf', 'docs (copy)', '.env (copy)']);

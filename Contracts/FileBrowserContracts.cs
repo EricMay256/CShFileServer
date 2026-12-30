@@ -6,7 +6,14 @@ namespace TestProject.Contracts;
 // leave the server. FileSearch's SearchHit is relative to wherever the search started, so it never leaves the
 // FileSystem layer: FileSystemService maps it to a root-relative FileEntry.
 
-public sealed record FileEntry(string Name, string Path, bool IsDirectory, long Size, DateTimeOffset Modified);
+/// <summary>A file or folder. <see cref="Totals"/>: for folders, everything below it (null for files, or while unknown).</summary>
+public sealed record FileEntry(string Name, string Path, bool IsDirectory, long Size, DateTimeOffset Modified, FolderTotals? Totals = null);
+
+/// <summary>
+/// A folder's recursive totals: every visible file below it, and every visible folder below it (not counting itself).
+/// <see cref="Complete"/> is false while part of the tree is still being counted.
+/// </summary>
+public sealed record FolderTotals(long Bytes, int Files, int Folders, bool Complete);
 
 /// <summary>
 /// Recursive search results. Each hit is a <see cref="FileEntry"/> like a listing entry: its Path is relative to the
@@ -14,13 +21,17 @@ public sealed record FileEntry(string Name, string Path, bool IsDirectory, long 
 /// </summary>
 public sealed record SearchResponse(IReadOnlyList<FileEntry> Hits, bool Truncated);
 
-/// <summary>One folder's direct children plus the counts and sizes for the current view (not recursive).</summary>
+/// <summary>
+/// One folder's direct children plus the counts and sizes for the current view (not recursive); <see cref="Totals"/>
+/// adds the folder's recursive totals when known.
+/// </summary>
 public sealed record DirectoryListing(
     string Path,
     IReadOnlyList<FileEntry> Entries,
     int DirectoryCount,
     int FileCount,
-    long TotalBytes);
+    long TotalBytes,
+    FolderTotals? Totals = null);
 
 /// <summary>
 /// Body of move and copy. <see cref="Destination"/> is the target FOLDER ("" or null = the root); <see cref="Name"/> is

@@ -4,9 +4,11 @@
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 const byName = (a, b) => collator.compare(a.name, b.name);
+// A folder's size is everything below it, once the server has counted it (totals); until then it sorts as 0.
+const sizeOf = e => (e.isDirectory ? e.totals?.bytes : e.size) ?? 0;
 const KEYS = {
   name: byName,
-  size: (a, b) => (a.size ?? 0) - (b.size ?? 0),
+  size: (a, b) => sizeOf(a) - sizeOf(b),
   // An unparseable date sorts as the epoch: a NaN difference would make the comparator inconsistent.
   modified: (a, b) => (Date.parse(a.modified) || 0) - (Date.parse(b.modified) || 0),
 };

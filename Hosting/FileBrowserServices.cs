@@ -19,6 +19,12 @@ public static class FileBrowserServices
         services.AddSingleton(sp => new PathGuard(sp.GetRequiredService<FileBrowserOptions>().RootPath));
         services.AddSingleton<FileSystemService>();
 
+        // Recursive folder totals, kept current by a background worker (see FileSystem/FolderStats.cs).
+        services.AddOptions<FolderStatsOptions>().BindConfiguration(FolderStatsOptions.Section).ValidateDataAnnotations().ValidateOnStart();
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<FolderStatsOptions>>().Value);
+        services.AddSingleton<FolderStats>();
+        services.AddHostedService<FolderStatsWorker>();
+
         // Controllers are discovered in the ENTRY assembly by default. Name ours explicitly so the same pipeline works
         // when something else hosts it (a test runner calling FileBrowserApp.Build).
         services.AddControllers().AddApplicationPart(typeof(FileBrowserServices).Assembly);

@@ -7,6 +7,14 @@ export default async function browse(page, { baseUrl, uploadFile }) {
   await page.waitFor(`document.querySelector('.rows a.name')`, 'root listing');
   page.check('root listing rendered', (await page.evaluate(`return ${rows}`)).includes('docs'));
 
+  // docs holds 61 + 69 + 27 bytes in three files (one of them in archive/2024): counted by the background scan,
+  // which the page polls for while it's still running.
+  const docsSize = `document.querySelector('.rows a[data-nav="docs"]')?.closest('.row').querySelector('.folder-size:not(.counting)')`;
+  await page.waitFor(docsSize, 'docs folder total', 15_000);
+  page.check('a folder shows the total size of everything inside it',
+    await page.evaluate(`return ${docsSize}.textContent === '157 B' && ${docsSize}.title === '3 files, 2 folders inside'`),
+    await page.evaluate(`return ${docsSize}.textContent + ' / ' + ${docsSize}.title`));
+
   await page.clickOn('.rows a.name.dir[data-nav="docs"]');
   await page.waitFor(`location.search === '?open=1&path=docs' && document.querySelector('.rows a.name.dir[data-nav="docs/archive"]')`, 'docs folder');
   page.check('clicking a folder pushes ?open=1&path=docs and shows it', true, await page.evaluate(`return ${rows}.join(', ')`));
