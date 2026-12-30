@@ -47,4 +47,21 @@ public sealed class FilesController(FileSystemService files) : ControllerBase
         var saved = await files.SaveFileAsync(path, file.FileName, content, file.Length, ct);
         return CreatedAtAction(nameof(Download), new { path = saved.Path }, saved);
     }
+
+    /// <summary>DELETE api/files?path=a/b[&amp;recursive=true] — a folder with contents needs recursive=true. 204.</summary>
+    [HttpDelete]
+    public IActionResult Delete([Required] string path, bool recursive, CancellationToken ct)
+    {
+        files.Delete(path, recursive, ct);
+        return NoContent();
+    }
+
+    /// <summary>POST api/files/move {path, destination, name?} — move and/or rename; never overwrites (409).</summary>
+    [HttpPost("move")]
+    public FileEntry Move(TransferRequest request) => files.Move(request.Path, request.Destination, request.Name);
+
+    /// <summary>POST api/files/copy {path, destination, name?} — 201 with the copy and how many hidden entries were left out.</summary>
+    [HttpPost("copy")]
+    public async Task<IActionResult> Copy(TransferRequest request, CancellationToken ct)
+        => StatusCode(StatusCodes.Status201Created, await files.CopyAsync(request.Path, request.Destination, request.Name, ct));
 }

@@ -81,6 +81,20 @@ public sealed class FileSystemServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_cancelled_copy_leaves_neither_the_copy_nor_a_temp_entry()
+    {
+        _t.File("root/big.bin", new string('b', 100_000));
+        _t.File("root/folder/inside.txt", "i");
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Service().CopyAsync("big.bin", "", "copy.bin", new CancellationToken(canceled: true)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Service().CopyAsync("folder", "", "folder2", new CancellationToken(canceled: true)));
+
+        Assert.Equal(["big.bin", "folder"], Directory.GetFileSystemEntries(_root).Select(Path.GetFileName).Order());
+    }
+
+    [Fact]
     public void A_cancelled_listing_throws()
     {
         _t.File("root/a.txt");

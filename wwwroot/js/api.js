@@ -27,16 +27,34 @@ export const listFolder = (path, signal) => getJson(`api/files?path=${enc(path)}
 /** @returns {Promise<{hits, truncated}>} hits have the same shape as listing entries. */
 export const searchFiles = (path, q, signal) => getJson(`api/files/search?path=${enc(path)}&q=${enc(q)}`, signal);
 
-async function getJson(url, signal) {
+/** Deletes a file or folder. A folder with contents needs `recursive` (the UI asks first). */
+export const deleteEntry = (path, { recursive = false } = {}) =>
+  request('DELETE', `api/files?path=${enc(path)}${recursive ? '&recursive=true' : ''}`);
+
+/** Moves (and/or renames) into `destination` folder. @returns {Promise<object>} the moved FileEntry. */
+export const moveEntry = (path, destination, name) => request('POST', 'api/files/move', { path, destination, name });
+
+/** Copies into `destination` folder. @returns {Promise<{entry, skipped}>} skipped: hidden entries left out. */
+export const copyEntry = (path, destination, name) => request('POST', 'api/files/copy', { path, destination, name });
+
+const getJson = (url, signal) => request('GET', url, undefined, signal);
+
+/** fetch + error mapping. JSON bodies are sent as application/json, which a cross-site form can't do. */
+async function request(method, url, body, signal) {
   let response;
   try {
-    response = await fetch(url, { signal, headers: { Accept: 'application/json' } });
+    response = await fetch(url, {
+      method,
+      signal,
+      headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
   } catch (e) {
     if (e.name === 'AbortError') throw e;          // replaced by a newer request: not an error
     throw new ApiError(0, null, "Can't reach the server. Is it still running?");
   }
   if (!response.ok) throw new ApiError(response.status, await response.json().catch(() => null));
-  return response.json();
+  return response.status === 204 ? null : response.json();
 }
 
 /**

@@ -20,3 +20,21 @@ public sealed class EntryExistsException(string virtualPath) : Exception($"'/{vi
 
 /// <summary>A mutation was attempted while FileBrowser:ReadOnly is set. Maps to 403.</summary>
 public sealed class ReadOnlyModeException() : Exception("The file browser is read-only.");
+
+/// <summary>Delete, move and copy work on entries inside the root, never on the root itself. Maps to 400.</summary>
+public sealed class CannotModifyRootException() : Exception("The root folder can't be deleted, moved or copied.");
+
+/// <summary>A folder can't be moved or copied into itself or one of its own subfolders. Maps to 400.</summary>
+public sealed class IntoItselfException(string sourceVirtual, string destinationVirtual)
+    : Exception($"'/{sourceVirtual}' can't be moved or copied into itself ('/{destinationVirtual}').");
+
+/// <summary>Deleting a folder with contents needs recursive=true, so a client bug can't empty a tree. Maps to 409.</summary>
+public sealed class FolderNotEmptyException(string virtualPath)
+    : Exception($"'/{virtualPath}' isn't empty. Confirm deleting its contents too (recursive=true).");
+
+/// <summary>
+/// The folder holds entries the browser never shows (hidden, system, or links), which the user couldn't have seen
+/// or chosen to delete. Maps to 409.
+/// </summary>
+public sealed class ContainsHiddenItemsException(string virtualPath, int count)
+    : Exception($"'/{virtualPath}' contains {count} item{(count == 1 ? "" : "s")} that aren't shown here (hidden, system or links), so it can't be deleted from the browser.");

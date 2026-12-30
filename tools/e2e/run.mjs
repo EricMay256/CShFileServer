@@ -8,10 +8,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import browse from './browse.mjs';
 import dialog from './dialog.mjs';
+import operations from './operations.mjs';
+import unit from './unit.mjs';
 import { connect, projectDir, startApp, startBrowser } from './lib.mjs';
 
 // node tools/e2e/run.mjs [suite...]   (default: all)
-const all = { browse, dialog };
+const all = { unit, browse, dialog, operations };
 const wanted = process.argv.slice(2);
 const suites = Object.fromEntries(Object.entries(all).filter(([name]) => !wanted.length || wanted.includes(name)));
 

@@ -114,7 +114,98 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
         return new FileEntry(saved.Name, dest.Virtual, false, saved.Length, saved.LastWriteTimeUtc);
     }
 
-    /// <summary>The read-only seam: every mutating operation (upload today; delete/move/copy later) calls this first.</summary>
+    /// <summary>
+    /// Deletes a file, or a folder. A folder with contents needs <paramref name="recursive"/>; a folder holding anything
+    /// the browser doesn't show (hidden, system, links) is refused outright: the user never saw those to choose them.
+    /// </summary>
+    public void Delete(string? path, bool recursive, CancellationToken ct)
+    {
+        EnsureWritable();
+        var target = ResolveVisible(path);
+        if (target.Virtual.Length == 0) throw new CannotModifyRootException();
+
+        if (File.Exists(target.Physical))
+        {
+            File.Delete(target.Physical);
+            return;
+        }
+        if (!Directory.Exists(target.Physical)) throw new EntryNotFoundException(target.Virtual);
+
+        var (visible, invisible) = CountContents(target.Physical, ct);
+        if (invisible > 0) throw new ContainsHiddenItemsException(target.Virtual, invisible);
+        if (visible > 0 && !recursive) throw new FolderNotEmptyException(target.Virtual);
+        // Safe to recurse: the scan just showed there are no links inside to follow.
+        Directory.Delete(target.Physical, recursive: true);
+    }
+
+    /// <summary>
+    /// Moves (or renames) an entry into <paramref name="destinationFolder"/>, optionally under a new name. Never
+    /// overwrites. A move is a rename on disk, so a folder moves with everything in it, shown or not.
+    /// </summary>
+    public FileEntry Move(string? path, string? destinationFolder, string? newName)
+    {
+        EnsureWritable();
+        var (source, dest) = ResolveTransfer(path, destinationFolder, newName);
+        if (dest.Virtual == source.Virtual) return Describe(source);      // already there: nothing to do
+
+        try
+        {
+            if (IsCaseOnlyRename(source, dest)) RenameViaTemporaryName(source.Physical, dest.Physical);
+            else MoveEntry(source.Physical, dest.Physical);
+        }
+        catch (IOException) when (Path.Exists(dest.Physical))
+        {
+            throw new EntryExistsException(dest.Virtual);
+        }
+        return Describe(dest);
+    }
+
+    /// <summary>
+    /// Copies an entry into <paramref name="destinationFolder"/>, optionally under a new name. Never overwrites. The
+    /// copy is built under a hidden temporary name and renamed into place, so nobody sees a half-finished copy; a
+    /// failure or cancellation removes it. Copies only what the browser shows: hidden and system entries are skipped,
+    /// and links are never followed (their count is returned).
+    /// </summary>
+    public async Task<CopyResult> CopyAsync(string? path, string? destinationFolder, string? newName, CancellationToken ct)
+    {
+        EnsureWritable();
+        var (source, dest) = ResolveTransfer(path, destinationFolder, newName);
+        if (Path.Exists(dest.Physical)) throw new EntryExistsException(dest.Virtual);   // before copying gigabytes
+
+        var temp = Path.Join(Path.GetDirectoryName(dest.Physical), $".{Guid.NewGuid():N}.copy");
+        var skipped = 0;
+        try
+        {
+            if (Directory.Exists(source.Physical))
+            {
+                File.SetAttributes(Directory.CreateDirectory(temp).FullName, FileAttributes.Directory | FileAttributes.Hidden);
+                skipped = await CopyDirectoryAsync(source.Physical, temp, ct);
+            }
+            else
+            {
+                await CopyFileAsync(source.Physical, temp, hidden: true, ct);
+            }
+
+            try
+            {
+                MoveEntry(temp, dest.Physical);
+            }
+            catch (IOException) when (Path.Exists(dest.Physical))
+            {
+                throw new EntryExistsException(dest.Virtual);              // someone else got there first
+            }
+            Unhide(dest.Physical);                                        // the rename keeps the temp's attributes
+        }
+        finally
+        {
+            // No-op after a successful rename. The temp tree holds only files we created (no links), so recursing is safe.
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+            else File.Delete(temp);
+        }
+        return new CopyResult(Describe(dest), skipped);
+    }
+
+    /// <summary>The read-only seam: every mutating operation calls this first, before reading names or touching disk.</summary>
     private void EnsureWritable()
     {
         if (options.ReadOnly) throw new ReadOnlyModeException();
@@ -143,6 +234,118 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
                 throw new EntryNotFoundException(resolved.Virtual);
         }
         return resolved;
+    }
+
+    /// <summary>
+    /// Source and final destination of a move or copy. The source must be a visible entry other than the root; the
+    /// destination folder must be a visible folder; a folder can't go into itself; a typed name must be a bare name.
+    /// </summary>
+    private (ResolvedPath Source, ResolvedPath Destination) ResolveTransfer(string? path, string? destinationFolder, string? newName)
+    {
+        var source = ResolveVisible(path);
+        if (source.Virtual.Length == 0) throw new CannotModifyRootException();
+        if (!Path.Exists(source.Physical)) throw new EntryNotFoundException(source.Virtual);
+
+        var folder = ResolveExistingDirectory(destinationFolder);
+        if (Directory.Exists(source.Physical) && IsSameOrInside(folder.Virtual, source.Virtual))
+            throw new IntoItselfException(source.Virtual, folder.Virtual);
+
+        var name = string.IsNullOrEmpty(newName) ? Path.GetFileName(source.Physical) : SafeFileName.ValidateExact(newName);
+        return (source, guard.Resolve(Join(folder.Virtual, name)));   // re-checks containment on the final path
+    }
+
+    /// <summary>
+    /// Every entry below a folder, split into what the browser shows and what it doesn't (hidden, system, links).
+    /// Never looks inside a link or a hidden folder: the entry itself already counts as not shown.
+    /// </summary>
+    private static (int Visible, int Invisible) CountContents(string directory, CancellationToken ct)
+    {
+        const FileAttributes notShown = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint;
+        var entries = new FileSystemEnumerable<bool>(directory, (ref FileSystemEntry e) => (e.Attributes & notShown) == 0,
+            // See everything. IgnoreInaccessible defaults to true: off, so an unreadable folder refuses (403) instead of
+            // being silently left out of the check.
+            new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = false })
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry _) => { ct.ThrowIfCancellationRequested(); return true; },
+            ShouldRecursePredicate = (ref FileSystemEntry e) => (e.Attributes & notShown) == 0,
+        };
+        int visible = 0, invisible = 0;
+        foreach (var shown in entries)
+            if (shown) visible++; else invisible++;
+        return (visible, invisible);
+    }
+
+    /// <summary>Copies the visible contents of one folder into another; returns how many entries were skipped.</summary>
+    private static async Task<int> CopyDirectoryAsync(string from, string to, CancellationToken ct)
+    {
+        const FileAttributes notShown = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint;
+        var skipped = 0;
+        foreach (var entry in new DirectoryInfo(from).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
+        {
+            ct.ThrowIfCancellationRequested();
+            if ((entry.Attributes & notShown) != 0) { skipped++; continue; }   // never follows a link
+            var target = Path.Join(to, entry.Name);
+            if (entry is DirectoryInfo)
+            {
+                Directory.CreateDirectory(target);
+                skipped += await CopyDirectoryAsync(entry.FullName, target, ct);
+            }
+            else
+            {
+                await CopyFileAsync(entry.FullName, target, hidden: false, ct);
+            }
+        }
+        return skipped;
+    }
+
+    /// <summary>Streams a file (cancellable, unlike File.Copy), optionally hidden from its first byte, keeping its timestamp.</summary>
+    private static async Task CopyFileAsync(string from, string to, bool hidden, CancellationToken ct)
+    {
+        await using (var input = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan))
+        await using (var output = new FileStream(to, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            Options = FileOptions.Asynchronous,
+            PreallocationSize = input.Length,
+        }))
+        {
+            if (hidden) File.SetAttributes(output.SafeFileHandle, FileAttributes.Hidden);
+            await input.CopyToAsync(output, ct);
+        }
+        File.SetLastWriteTimeUtc(to, File.GetLastWriteTimeUtc(from));
+    }
+
+    private static void MoveEntry(string from, string to)
+    {
+        if (Directory.Exists(from)) Directory.Move(from, to);    // fails if 'to' exists: never overwrites
+        else File.Move(from, to, overwrite: false);
+    }
+
+    /// <summary>"a.txt" -> "A.txt" on a case-insensitive file system: the destination "exists" because it IS the source.</summary>
+    private static bool IsCaseOnlyRename(ResolvedPath source, ResolvedPath dest)
+        => OperatingSystem.IsWindows() && string.Equals(source.Virtual, dest.Virtual, StringComparison.OrdinalIgnoreCase);
+
+    private static void RenameViaTemporaryName(string from, string to)
+    {
+        var temp = Path.Join(Path.GetDirectoryName(from), $".{Guid.NewGuid():N}.rename");
+        MoveEntry(from, temp);
+        try { MoveEntry(temp, to); }
+        catch { MoveEntry(temp, from); throw; }                  // put it back under its old name
+    }
+
+    /// <summary>Virtual paths: <paramref name="path"/> is <paramref name="folder"/> or below it (OS case rules).</summary>
+    private static bool IsSameOrInside(string path, string folder)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return path.Equals(folder, comparison) || path.StartsWith(folder + "/", comparison);
+    }
+
+    private static FileEntry Describe(ResolvedPath entry)
+    {
+        FileSystemInfo info = Directory.Exists(entry.Physical) ? new DirectoryInfo(entry.Physical) : new FileInfo(entry.Physical);
+        return new FileEntry(info.Name, entry.Virtual, info is DirectoryInfo, info is FileInfo f ? f.Length : 0, info.LastWriteTimeUtc);
     }
 
     private static void Unhide(string physicalPath)

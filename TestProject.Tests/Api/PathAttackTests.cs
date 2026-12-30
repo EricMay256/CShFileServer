@@ -12,7 +12,8 @@ public sealed class PathAttackTests(SharedHost shared) : IClassFixture<SharedHos
 {
     private FileBrowserHost Host => shared.Host;
 
-    public static readonly string[] Endpoints = ["list", "search", "download", "upload"];
+    // "move-to"/"copy-to" put the attack path in the destination folder instead of the source.
+    public static readonly string[] Endpoints = ["list", "search", "download", "upload", "delete", "move", "move-to", "copy", "copy-to"];
 
     public static TheoryData<string, string, HttpStatusCode> Cases()
     {
@@ -68,15 +69,23 @@ public sealed class PathAttackTests(SharedHost shared) : IClassFixture<SharedHos
             "search" => await Host.Search(path, "needle"),
             "download" => await Host.Download(path),
             "upload" => await Host.Upload(path, "probe.txt"),
+            "delete" => await Host.Delete(path, recursive: true),
+            "move" => await Host.Move(path, "sub"),
+            "move-to" => await Host.Move("a.txt", path),
+            "copy" => await Host.Copy(path, "sub"),
+            "copy-to" => await Host.Copy("a.txt", path),
             _ => throw new ArgumentOutOfRangeException(nameof(endpoint)),
         };
 
         await Host.AssertProblemAsync(response, expected);
 
-        if (endpoint == "upload")
+        if (endpoint is not ("list" or "search" or "download"))
         {
+            // Writes were refused before touching anything: the shared tree is exactly as the fixture made it.
             Host.AssertOutsideUntouched();
             Assert.DoesNotContain(FileBrowserHost.AllFiles(Host.Tree.Root), f => Path.GetFileName(f) == "probe.txt");
+            Assert.True(File.Exists(Host.Physical("a.txt")) && File.Exists(Host.Physical(".secret.txt")));
+            Assert.False(File.Exists(Host.Physical("sub/a.txt")));
         }
     }
 }

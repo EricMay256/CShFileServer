@@ -1,9 +1,12 @@
-// The file browser component: breadcrumbs, search, sortable listing, uploads, counts and sizes.
+// The file browser component: breadcrumbs, search, sortable listing, selection with rename/move/copy/delete,
+// uploads, counts and sizes.
 // It knows nothing about the URL or where it is mounted. The host calls show(state) and is told about user
 // navigation through onNavigate(state, { replace }) — so the same component works inline, in a dialog, or in tests.
 
 import * as realApi from './api.js';
 import { debounce, latestOnly } from './async.js';
+import * as realDialogs from './dialogs.js';
+import { copyName, nameSelection } from './dialogs.js';
 import { h } from './dom.js';
 import { comparator, totals } from './entries.js';
 import { count, formatBytes, formatDate } from './format.js';
@@ -19,16 +22,20 @@ const LISTING_CACHE_SIZE = 20;
 
 /**
  * @param {HTMLElement} root the element to render into (its contents are replaced)
- * @param {{ onNavigate: (state, opts: {replace?: boolean}) => void, api?: object, searchDelayMs?: number }} options
- * @returns {{ show(state): void, refresh(): void, showError(message: string): void, focusSearch(): void, readonly busy: boolean }}
- *   busy: an upload is queued or running.
+ * @param {{ onNavigate: (state, opts: {replace?: boolean}) => void, api?: object, dialogs?: object, searchDelayMs?: number }} options
+ *   api and dialogs default to the real modules; tests pass fakes.
+ * @returns {{ show(state): void, refresh(): void, showError(message: string, details?: string[]): void, focusSearch(): void, readonly busy: boolean }}
+ *   busy: an upload or a delete/move/copy is still running.
  */
-export function createFileBrowser(root, { onNavigate, api = realApi, searchDelayMs = 250 }) {
+export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = realDialogs, searchDelayMs = 250 }) {
   let state = null;          // what the host says we should show (normally: what the URL says)
   let view = null;           // { key, kind: 'listing' | 'search' | 'error', data?, error? } for the current state
   const listingCache = new Map();   // path -> DirectoryListing, most recently used last
   const uploads = [];        // upload items (see upload.js), newest last
   const uploadRows = new Map();     // item -> its row element
+  const selected = new Set();       // paths of selected entries in the current view
+  let selectionKey = null;          // the view the selection belongs to: navigating elsewhere clears it
+  let operationRunning = false;     // a delete/move/copy/rename is in progress
 
   // One request at a time for the main view: navigating away cancels a pending search, and vice versa.
   const loadView = latestOnly((s, signal) => s.q ? api.searchFiles(s.path, s.q, signal) : api.listFolder(s.path, signal));
@@ -40,6 +47,13 @@ export function createFileBrowser(root, { onNavigate, api = realApi, searchDelay
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onchange: onFilesChosen });
   const uploadButton = h('button', { type: 'button', class: 'button', onclick: () => fileInput.click() }, 'Upload files…');
   const banner = h('div', { class: 'banner', role: 'alert', hidden: true });
+  const notice = h('div', { class: 'notice', role: 'status', hidden: true });
+  const selectionCount = h('span', { class: 'selection-count' });
+  const actionButton = (action, label, className = 'button') => h('button', { type: 'button', class: className, dataset: { action } }, label);
+  const renameButton = actionButton('rename', 'Rename…');
+  const actions = h('div', { class: 'actions', role: 'toolbar', 'aria-label': 'Selected items', hidden: true },
+    selectionCount, renameButton, actionButton('move', 'Move to…'), actionButton('copy', 'Copy to…'),
+    actionButton('delete', 'Delete…', 'button danger-outline'), actionButton('clear', 'Clear selection', 'link-button'));
   const uploadList = h('ul', { class: 'upload-list' });
   const clearUploadsButton = h('button', { type: 'button', class: 'link-button', onclick: clearFinishedUploads }, 'Clear finished');
   const uploadsPanel = h('section', { class: 'uploads', 'aria-label': 'Uploads', hidden: true },
@@ -54,10 +68,11 @@ export function createFileBrowser(root, { onNavigate, api = realApi, searchDelay
   root.classList.add('file-browser');
   root.replaceChildren(
     h('div', { class: 'toolbar' }, crumbs, searchForm, uploadButton, fileInput),
-    banner, uploadsPanel, table, status, dropHint);
+    actions, banner, notice, uploadsPanel, table, status, dropHint);
 
   // ---------- events (delegated: rows come and go, the listeners stay) ----------
   root.addEventListener('click', onClick);
+  root.addEventListener('change', onSelectionChange);
   const commitSearch = debounce(q => {
     if (q === state.q) return;
     // The first keystroke of a search pushes (so Back returns to the folder); refinements replace that entry.
@@ -78,7 +93,7 @@ export function createFileBrowser(root, { onNavigate, api = realApi, searchDelay
     refresh,
     showError,
     focusSearch: () => searchInput.focus(),
-    get busy() { return uploads.some(u => u.status === 'queued' || u.status === 'uploading'); },
+    get busy() { return operationRunning || uploads.some(u => u.status === 'queued' || u.status === 'uploading'); },
   };
 
   // ---------- state -> screen ----------
@@ -91,6 +106,10 @@ export function createFileBrowser(root, { onNavigate, api = realApi, searchDelay
     renderCrumbs();
 
     const key = next.q ? `search\n${next.path}\n${next.q}` : `list\n${next.path}`;
+    if (key !== selectionKey) {             // another folder or search: what was selected isn't on screen anymore
+      selected.clear();
+      selectionKey = key;
+    }
     if (view?.key === key && view.kind !== 'error') renderView();   // only the sort changed: no request
     else fetchView(next, key);
   }
@@ -143,28 +162,39 @@ export function createFileBrowser(root, { onNavigate, api = realApi, searchDelay
       const notFound = view.error.status === 404;
       body.replaceChildren(messageRow(view.error.message, notFound && state.path && [' ', folderLink('', 'Go to the root folder')]));
       status.textContent = '';
+      updateSelection();
       return;
     }
     if (!view.data) {
       body.replaceChildren(messageRow(searching ? 'Searching…' : 'Loading…'));
       status.textContent = '';
+      updateSelection();
       return;
     }
 
-    const entries = searching ? view.data.hits : view.data.entries;
+    const entries = currentEntries();
+    for (const path of selected) if (!entries.some(e => e.path === path)) selected.delete(path);   // gone after a refresh
     const rows = [...entries].sort(comparator(state.sort, state.desc)).map(e => entryRow(e, searching));
     body.replaceChildren(...(rows.length ? rows : [messageRow(searching
       ? `No names contain “${state.q}”${state.path ? ` in /${state.path}` : ''}.`
       : 'This folder is empty. Drop files here to upload.')]));
     status.textContent = searching ? searchStatus(view.data) : listingStatus(view.data);
+    updateSelection();
+  }
+
+  /** The entries on screen (listing or search hits); [] while loading or after an error. */
+  function currentEntries() {
+    if (!view?.data) return [];
+    return view.kind === 'search' ? view.data.hits : view.data.entries;
   }
 
   function renderHeader(searching) {
     const columns = searching
       ? [SORT_COLUMNS[0], { key: null, label: 'Folder' }, SORT_COLUMNS[1], SORT_COLUMNS[2]]
       : SORT_COLUMNS;
-    headerRow.replaceChildren(...columns.map(({ key, label }) => {
-      if (!key) return h('div', { class: 'cell', role: 'columnheader' }, label);
+    const selectAll = h('input', { type: 'checkbox', class: 'select-all', 'aria-label': 'Select all' });
+    headerRow.replaceChildren(h('div', { class: 'cell select', role: 'columnheader' }, selectAll), ...columns.map(({ key, label }) => {
+      if (!key) return h('div', { class: 'cell folder', role: 'columnheader' }, label);
       const active = state.sort === key;
       return h('div', { class: `cell ${key}`, role: 'columnheader', 'aria-sort': active ? (state.desc ? 'descending' : 'ascending') : 'none' },
         h('button', { type: 'button', class: 'sort', dataset: { sort: key } }, label,
@@ -178,6 +208,8 @@ export function createFileBrowser(root, { onNavigate, api = realApi, searchDelay
       : h('a', { class: 'name file', href: api.downloadUrl(entry.path), download: entry.name }, entry.name);
     const folder = parentPath(entry.path);
     return h('div', { class: 'row', role: 'row' },
+      h('div', { class: 'cell select', role: 'cell' },
+        h('input', { type: 'checkbox', class: 'select-box', 'aria-label': `Select ${entry.name}`, checked: selected.has(entry.path), dataset: { path: entry.path } })),
       h('div', { class: 'cell name', role: 'cell' }, name),
       searching && h('div', { class: 'cell folder', role: 'cell' }, folderLink(folder, `/${folder}`)),
       h('div', { class: 'cell size', role: 'cell' }, entry.isDirectory ? '' : formatBytes(entry.size)),
@@ -208,6 +240,11 @@ export function createFileBrowser(root, { onNavigate, api = realApi, searchDelay
   // ---------- user actions ----------
 
   function onClick(e) {
+    const action = e.target.closest('button[data-action]');
+    if (action) {
+      runAction(action.dataset.action);
+      return;
+    }
     const sortButton = e.target.closest('button[data-sort]');
     if (sortButton) {
       const sort = sortButton.dataset.sort;
@@ -229,11 +266,153 @@ export function createFileBrowser(root, { onNavigate, api = realApi, searchDelay
     commitSearch.flush();
   }
 
-  function showError(message) {
+  function showError(message, details = []) {
     banner.replaceChildren(
-      h('span', null, message),
-      h('button', { type: 'button', class: 'link-button', 'aria-label': 'Dismiss', onclick: () => { banner.hidden = true; } }, 'Dismiss'));
+      h('div', null, h('span', null, message), details.length > 0 && h('ul', { class: 'banner-list' }, details.map(d => h('li', null, d)))),
+      h('button', { type: 'button', class: 'link-button', onclick: () => { banner.hidden = true; } }, 'Dismiss'));
     banner.hidden = false;
+  }
+
+  function showNotice(message) {
+    notice.replaceChildren(
+      h('span', null, message),
+      h('button', { type: 'button', class: 'link-button', onclick: () => { notice.hidden = true; } }, 'Dismiss'));
+    notice.hidden = false;
+  }
+
+  // ---------- selection and rename / move / copy / delete ----------
+
+  // Keep the selection set and the visible checkboxes in sync.
+  function onSelectionChange(e) {
+    if (e.target.matches('.select-box')) {
+      if (e.target.checked) selected.add(e.target.dataset.path);
+      else selected.delete(e.target.dataset.path);
+    } else if (e.target.matches('.select-all')) {
+      for (const entry of currentEntries()) {
+        if (e.target.checked) selected.add(entry.path);
+        else selected.delete(entry.path);
+      }
+      for (const box of body.querySelectorAll('.select-box')) box.checked = e.target.checked;
+    } else {
+      return;
+    }
+    updateSelection();
+  }
+
+  /** Header checkbox, the actions bar and its buttons, from `selected` and whether an operation is running. */
+  function updateSelection() {
+    const entries = currentEntries();
+    const n = entries.filter(e => selected.has(e.path)).length;
+    const selectAll = headerRow.querySelector('.select-all');
+    if (selectAll) {
+      selectAll.checked = n > 0 && n === entries.length;
+      selectAll.indeterminate = n > 0 && n < entries.length;
+      selectAll.disabled = entries.length === 0 || operationRunning;
+    }
+    actions.hidden = n === 0;
+    selectionCount.textContent = operationRunning ? 'Working…' : `${count(n, 'item')} selected`;
+    for (const button of actions.querySelectorAll('button')) button.disabled = operationRunning;
+    renameButton.disabled = operationRunning || n !== 1;
+  }
+
+  async function runAction(action) {
+    if (operationRunning) return;
+    if (action === 'clear') {
+      selected.clear();
+      for (const box of body.querySelectorAll('.select-box')) box.checked = false;
+      updateSelection();
+      return;
+    }
+    const items = currentEntries().filter(e => selected.has(e.path));
+    if (!items.length) return;
+    const plan = action === 'delete' ? await planDelete(items)
+      : action === 'rename' ? await planRename(items[0])
+        : await planTransfer(action, items);
+    if (plan) await perform(plan);
+  }
+
+  // A function declaration, like everything after the `return` above: a `const` here would never be initialized.
+  function describe(items) {
+    return items.length === 1 ? `“${items[0].name}”` : `${items.length} items`;
+  }
+
+  async function planDelete(items) {
+    const preview = items.slice(0, 6).map(i => (i.isDirectory ? `${i.name}/` : i.name))
+      .concat(items.length > 6 ? [`…and ${items.length - 6} more`] : []);
+    const confirmed = await dialogs.confirmDialog({
+      title: `Delete ${describe(items)}?`,
+      message: items.some(i => i.isDirectory)
+        ? "Folders are deleted with everything in them. This can't be undone."
+        : "This can't be undone.",
+      items: items.length > 1 ? preview : [],
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!confirmed) return null;
+    // recursive only for folders the user just confirmed; the server still refuses one holding hidden items
+    return { verb: 'Deleted', items, run: item => api.deleteEntry(item.path, { recursive: item.isDirectory }) };
+  }
+
+  async function planRename(item) {
+    const name = await dialogs.promptDialog({
+      title: 'Rename',
+      label: `New name for “${item.name}”`,
+      value: item.name,
+      confirmLabel: 'Rename',
+      select: nameSelection(item.name, item.isDirectory),
+      validate: text => !text ? 'Enter a name.'
+        : /[\\/]/.test(text) ? "A name can't contain / or \\."
+          : null,                           // everything else is checked by the server, which has the full rules
+    });
+    if (name === null || name === item.name) return null;
+    return { verb: 'Renamed', items: [item], run: i => api.moveEntry(i.path, parentPath(i.path), name) };
+  }
+
+  async function planTransfer(action, items) {
+    const moving = action === 'move';
+    const destination = await dialogs.pickFolder({
+      title: `${moving ? 'Move' : 'Copy'} ${describe(items)} to…`,
+      startPath: state.path,
+      confirmLabel: moving ? 'Move here' : 'Copy here',
+      api,
+      // A folder can't go into itself or anything below it.
+      isAllowed: path => !items.some(i => i.isDirectory && (path === i.path || path.startsWith(`${i.path}/`))),
+    });
+    if (destination === null) return null;
+    return {
+      verb: moving ? 'Moved' : 'Copied',
+      items,
+      run: item => moving
+        ? api.moveEntry(item.path, destination)
+        // Copying into the folder it's already in needs a new name.
+        : api.copyEntry(item.path, destination, parentPath(item.path) === destination ? copyName(item.name, item.isDirectory) : undefined),
+    };
+  }
+
+  /** One request per item, in order; a failure doesn't stop the rest. Then one summary and a refresh. */
+  async function perform({ verb, items, run }) {
+    operationRunning = true;
+    updateSelection();
+    notice.hidden = true;
+    const failures = [];
+    let skipped = 0;
+    for (const item of items) {
+      try {
+        skipped += (await run(item))?.skipped ?? 0;
+      } catch (e) {
+        failures.push(`${item.name}: ${e.message}`);
+      }
+    }
+    operationRunning = false;
+    selected.clear();
+    listingCache.clear();                   // folders on both sides of a move changed; dropping the cache is always right
+    const done = items.length - failures.length;
+    if (done > 0) {
+      showNotice(`${verb} ${failures.length ? `${done} of ${items.length} items` : count(done, 'item')}.`
+        + (skipped ? ` ${count(skipped, 'hidden item')} inside ${skipped === 1 ? 'was' : 'were'} not copied.` : ''));
+    }
+    if (failures.length) showError(`${failures.length === 1 ? 'One item' : `${failures.length} items`} couldn't be ${verb.toLowerCase()}:`, failures);
+    refresh();
   }
 
   // ---------- uploads ----------

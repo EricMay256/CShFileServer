@@ -64,6 +64,47 @@ a:hover { text-decoration: underline; }
 .button.primary:hover { background: #0860c4; }
 .link-button { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
 
+.notice {
+  display: flex; justify-content: space-between; gap: 1rem; padding: .6rem .8rem;
+  border: 1px solid #b7dfc3; border-radius: var(--radius); background: #eaf7ee; color: var(--ok);
+}
+.banner-list { margin: .3rem 0 0; padding-left: 1.2rem; }
+
+/* ---------- selection actions ---------- */
+.actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+  padding: .45rem .6rem; border: 1px solid var(--line); border-radius: var(--radius); background: #f6f8fa;
+}
+.selection-count { font-weight: 600; margin-right: .5rem; }
+.button:disabled, .link-button:disabled { opacity: .5; cursor: default; }
+.button.danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
+.button.danger-outline { color: var(--danger); border-color: #f1b8b4; }
+
+/* ---------- small dialogs (confirm, name, pick a folder) ---------- */
+.small-dialog { border: 0; border-radius: 10px; padding: 0; width: min(30rem, calc(100vw - 2rem)); box-shadow: 0 20px 60px rgba(15, 23, 42, .35); }
+.small-dialog::backdrop { background: rgba(15, 23, 42, .3); }
+.small-dialog-form { display: flex; flex-direction: column; gap: .75rem; padding: 1.1rem 1.25rem; }
+.small-dialog-form p { margin: 0; }
+/* The toolbar's .crumbs { flex: 1 1 20rem } would be 20rem of HEIGHT in this column layout. */
+.small-dialog .crumbs { flex: none; }
+.small-dialog-buttons { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .25rem; }
+.dialog-list { margin: 0; padding-left: 1.2rem; max-height: 10rem; overflow: auto; color: var(--muted); }
+.field-label { font-weight: 600; }
+.text-input { width: 100%; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: var(--radius); font: inherit; }
+.field-error { margin: 0; color: var(--danger); }
+.folder-list {
+  list-style: none; margin: 0; padding: .25rem 0; border: 1px solid var(--line); border-radius: var(--radius);
+  height: 16rem; overflow: auto;
+}
+.folder-list .muted { color: var(--muted); padding: .4rem .75rem; }
+.folder-button {
+  display: block; width: 100%; text-align: left; border: 0; background: none; font: inherit;
+  padding: .4rem .75rem; cursor: pointer; color: var(--accent);
+}
+.folder-button::before { content: "📁"; padding-right: .45em; }
+.folder-button:hover:not(:disabled) { background: var(--hover); }
+.folder-button:disabled { color: var(--muted); cursor: not-allowed; }
+
 .banner {
   display: flex; justify-content: space-between; gap: 1rem; padding: .6rem .8rem;
   border: 1px solid #f1b8b4; border-radius: var(--radius); background: #fdecea; color: var(--danger);
@@ -76,10 +117,12 @@ a:hover { text-decoration: underline; }
    never shifts the columns out of line. */
 .table > :first-child { position: sticky; top: 0; z-index: 1; }
 .row {
-  display: grid; grid-template-columns: minmax(0, 1fr) 7rem 12rem;
+  display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) 7rem 12rem;
   align-items: center; border-top: 1px solid var(--line);
 }
-.table.searching .row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 7rem 12rem; }
+.table.searching .row { grid-template-columns: 2.5rem minmax(0, 1.4fr) minmax(0, 1fr) 7rem 12rem; }
+.cell.select { padding-right: 0; display: flex; align-items: center; }
+.cell.select input { margin: 0; width: 1rem; height: 1rem; cursor: pointer; }
 .row.head { border-top: 0; background: #f6f8fa; font-weight: 600; }
 .rows .row {
   /* The browser skips layout and paint for rows outside the viewport: cheap help for big folders. */
@@ -125,9 +168,9 @@ a:hover { text-decoration: underline; }
 @media (max-width: 640px) {
   .browser-dialog { width: 100vw; height: 100dvh; border-radius: 0; }
   .dialog-body { padding: .75rem; }
-  .row { grid-template-columns: minmax(0, 1fr) 6rem; }
-  .table.searching .row { grid-template-columns: minmax(0, 1fr) 6rem; }
-  .cell.modified, .cell.folder, .row.head .cell:nth-child(2):not(.size) { display: none; }
+  .row { grid-template-columns: 2.25rem minmax(0, 1fr) 6rem; }
+  .table.searching .row { grid-template-columns: 2.25rem minmax(0, 1fr) 6rem; }
+  .cell.modified, .cell.folder { display: none; }
   .upload { grid-template-columns: minmax(0, 1fr) 5rem auto; }
   .upload progress { display: none; }
 }

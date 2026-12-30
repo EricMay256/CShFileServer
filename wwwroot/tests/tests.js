@@ -5,6 +5,7 @@
 
 import { ApiError, problemMessage } from '../js/api.js';
 import { debounce, latestOnly } from '../js/async.js';
+import { copyName, nameSelection } from '../js/dialogs.js';
 import { h } from '../js/dom.js';
 import { comparator, totals } from '../js/entries.js';
 import { createFileBrowser } from '../js/file-browser.js';
@@ -202,31 +203,140 @@ test('upload', 'a queued upload cancelled before its turn never starts', async (
 });
 
 // ---------- component (with a fake API) ----------
-function fakeApi(listings) {
+/** A fake API over fixed listings. Mutations are recorded in `calls`; `refuse` maps a path to the error it gets. */
+function fakeApi(listings, { refuse = {} } = {}) {
+  const calls = [];
+  const mutate = (name, path, ...args) => {
+    calls.push([name, path, ...args]);
+    if (path in refuse) throw refuse[path];
+    return name === 'copyEntry' ? { entry: {}, skipped: 0 } : null;
+  };
   return {
+    calls,
     listFolder: async path => {
+      calls.push(['listFolder', path]);
       if (!(path in listings)) throw new ApiError(404, { title: `'/${path}' was not found.` });
       return listings[path];
     },
     searchFiles: async () => ({ hits: [], truncated: false }),
     downloadUrl: path => `api/files/download?path=${encodeURIComponent(path)}`,
     uploadFile: async () => ({}),
+    deleteEntry: async (path, { recursive }) => mutate('deleteEntry', path, recursive),
+    moveEntry: async (path, destination, name) => mutate('moveEntry', path, destination, name),
+    copyEntry: async (path, destination, name) => mutate('copyEntry', path, destination, name),
   };
 }
+
+/** Dialogs that answer immediately, as the user would have. */
+const answering = ({ confirm = true, prompt = null, folder = null } = {}) => ({
+  confirmDialog: async () => confirm,
+  promptDialog: async () => prompt,
+  pickFolder: async () => folder,
+});
 const listing = (path, entries) => ({
   path, entries,
   directoryCount: entries.filter(e => e.isDirectory).length,
   fileCount: entries.filter(e => !e.isDirectory).length,
   totalBytes: entries.reduce((n, e) => n + (e.isDirectory ? 0 : e.size), 0),
 });
-async function mount(listings, state = DEF) {
+async function mount(listings, state = DEF, { api = fakeApi(listings), dialogs = answering() } = {}) {
   const root = document.createElement('div');
+  // Connected (but hidden): a checkbox's click() only fires 'change' when the element is in a document.
+  root.hidden = true;
+  document.body.append(root);
   const navigations = [];
-  const browser = createFileBrowser(root, { api: fakeApi(listings), onNavigate: (s, o) => navigations.push([s, o]) });
+  const browser = createFileBrowser(root, { api, dialogs, onNavigate: (s, o) => navigations.push([s, o]) });
   browser.show(state);
   await tick();
-  return { root, browser, navigations };
+  return { root, browser, navigations, api };
 }
+
+const file = (path, size = 1) => ({ name: path.split('/').pop(), path, isDirectory: false, size, modified: '2026-01-01T00:00:00Z' });
+const folder = path => ({ name: path.split('/').pop(), path, isDirectory: true, size: 0, modified: '2026-01-01T00:00:00Z' });
+const select = (root, ...paths) => {
+  for (const p of paths) root.querySelector(`.select-box[data-path="${p}"]`).click();   // click() fires 'change'
+};
+
+test('component', 'selecting rows shows the actions; rename needs exactly one', async () => {
+  const { root } = await mount({ '': listing('', [file('a.txt'), file('b.txt'), folder('docs')]) });
+  const actions = root.querySelector('.actions');
+  ok(actions.hidden, 'actions hidden with nothing selected');
+
+  select(root, 'a.txt');
+  ok(!actions.hidden);
+  eq(root.querySelector('.selection-count').textContent, '1 item selected');
+  eq(root.querySelector('button[data-action=rename]').disabled, false);
+  eq(root.querySelector('.select-all').indeterminate, true);
+
+  select(root, 'b.txt');
+  eq(root.querySelector('.selection-count').textContent, '2 items selected');
+  eq(root.querySelector('button[data-action=rename]').disabled, true);
+
+  root.querySelector('.select-all').click();
+  eq(root.querySelector('.selection-count').textContent, '3 items selected');
+  eq([...root.querySelectorAll('.select-box')].every(b => b.checked), true);
+}, { dom: true });
+
+test('component', 'delete asks, then deletes each item (folders recursively) and refreshes', async () => {
+  const listings = { '': listing('', [file('a.txt'), folder('docs')]) };
+  const api = fakeApi(listings);
+  const { root } = await mount(listings, DEF, { api });
+  root.querySelector('.select-all').click();
+  root.querySelector('button[data-action=delete]').click();
+  await delay(10);
+  eq(api.calls.filter(c => c[0] === 'deleteEntry'), [['deleteEntry', 'a.txt', false], ['deleteEntry', 'docs', true]]);
+  eq(api.calls.filter(c => c[0] === 'listFolder').length, 2, 'the listing was fetched again');
+  ok(root.querySelector('.notice').textContent.startsWith('Deleted 2 items.'));
+  ok(root.querySelector('.actions').hidden, 'selection cleared');
+}, { dom: true });
+
+test('component', 'declining the confirmation deletes nothing', async () => {
+  const listings = { '': listing('', [file('a.txt')]) };
+  const api = fakeApi(listings);
+  const { root } = await mount(listings, DEF, { api, dialogs: answering({ confirm: false }) });
+  select(root, 'a.txt');
+  root.querySelector('button[data-action=delete]').click();
+  await delay(10);
+  eq(api.calls.filter(c => c[0] === 'deleteEntry'), []);
+  ok(!root.querySelector('.actions').hidden, 'still selected');
+}, { dom: true });
+
+test('component', 'one refused item is reported and the others still move', async () => {
+  const listings = { '': listing('', [file('a.txt'), file('b.txt')]) };
+  const api = fakeApi(listings, { refuse: { 'b.txt': new ApiError(409, { title: "'/docs/b.txt' already exists." }) } });
+  const { root } = await mount(listings, DEF, { api, dialogs: answering({ folder: 'docs' }) });
+  root.querySelector('.select-all').click();
+  root.querySelector('button[data-action=move]').click();
+  await delay(10);
+  eq(api.calls.filter(c => c[0] === 'moveEntry').map(c => c.slice(1, 3)), [['a.txt', 'docs'], ['b.txt', 'docs']]);
+  ok(root.querySelector('.notice').textContent.startsWith('Moved 1 of 2 items.'));
+  ok(root.querySelector('.banner').textContent.includes("b.txt: '/docs/b.txt' already exists."));
+}, { dom: true });
+
+test('component', 'copying into the same folder gives the copy a new name', async () => {
+  const listings = { docs: listing('docs', [file('docs/report.pdf')]) };
+  const api = fakeApi(listings);
+  const { root } = await mount(listings, { ...DEF, path: 'docs' }, { api, dialogs: answering({ folder: 'docs' }) });
+  select(root, 'docs/report.pdf');
+  root.querySelector('button[data-action=copy]').click();
+  await delay(10);
+  eq(api.calls.filter(c => c[0] === 'copyEntry'), [['copyEntry', 'docs/report.pdf', 'docs', 'report (copy).pdf']]);
+}, { dom: true });
+
+test('component', 'rename sends the new name to the same folder', async () => {
+  const listings = { docs: listing('docs', [file('docs/report.pdf')]) };
+  const api = fakeApi(listings);
+  const { root } = await mount(listings, { ...DEF, path: 'docs' }, { api, dialogs: answering({ prompt: 'final.pdf' }) });
+  select(root, 'docs/report.pdf');
+  root.querySelector('button[data-action=rename]').click();
+  await delay(10);
+  eq(api.calls.filter(c => c[0] === 'moveEntry'), [['moveEntry', 'docs/report.pdf', 'docs', 'final.pdf']]);
+}, { dom: true });
+
+test('dialogs', 'name helpers keep the extension', () => {
+  eq([nameSelection('report.pdf', false), nameSelection('.gitignore', false), nameSelection('v1.2', true)], [[0, 6], [0, 10], [0, 4]]);
+  eq([copyName('report.pdf', false), copyName('docs', true), copyName('.env', false)], ['report (copy).pdf', 'docs (copy)', '.env (copy)']);
+});
 
 test('component', 'hostile file names render as text', async () => {
   const evil = '<img src=x onerror="window.__xss=1">.txt';

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
 using TestProject.Hosting;
 using Xunit;
@@ -109,6 +110,17 @@ internal sealed class FileBrowserHost : IAsyncDisposable
 
     public Task<HttpResponseMessage> Upload(string? path, HttpContent body)
         => Http.PostAsync($"api/files/upload?path={Q(path ?? "")}", body, Ct);
+
+    public Task<HttpResponseMessage> Delete(string? path, bool recursive = false)
+        => Http.DeleteAsync($"api/files?path={Q(path ?? "")}" + (recursive ? "&recursive=true" : ""), Ct);
+
+    public Task<HttpResponseMessage> Move(string? path, string? destination, string? name = null)
+        => Http.PostAsJsonAsync("api/files/move", new { path, destination, name }, Ct);
+
+    public Task<HttpResponseMessage> Copy(string? path, string? destination, string? name = null)
+        => Http.PostAsJsonAsync("api/files/copy", new { path, destination, name }, Ct);
+
+    public string Physical(string virtualPath) => Path.Combine(Root, virtualPath.Replace('/', Path.DirectorySeparatorChar));
 
     /// <summary>
     /// A multipart body whose file name reaches the server byte-for-byte: RFC 5987 filename* carries any character

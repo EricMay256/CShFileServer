@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace TestProject.Contracts;
 
 // JSON shapes returned by the API. Every Path is virtual ('/'-separated, relative to the root); physical paths never
@@ -19,3 +21,12 @@ public sealed record DirectoryListing(
     int DirectoryCount,
     int FileCount,
     long TotalBytes);
+
+/// <summary>
+/// Body of move and copy. <see cref="Destination"/> is the target FOLDER ("" or null = the root); <see cref="Name"/> is
+/// the new name (null = keep the current one). Rename = move to the same folder with a new name.
+/// </summary>
+public sealed record TransferRequest([Required] string Path, string? Destination, string? Name);
+
+/// <summary>The new copy, and how many entries inside a copied folder were left out because they aren't shown here.</summary>
+public sealed record CopyResult(FileEntry Entry, int Skipped);

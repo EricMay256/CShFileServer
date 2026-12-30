@@ -44,6 +44,19 @@ public sealed class SafeFileNameTests
         Assert.Contains("no file name", Assert.Throws<InvalidNameException>(() => SafeFileName.Validate("dir/")).Message);
     }
 
+    [Theory]
+    [InlineData("sub/b.txt")]
+    [InlineData(@"..\b.txt")]
+    public void ValidateExact_refuses_a_path_instead_of_stripping_it(string name)
+        => Assert.Contains("can't contain", Assert.Throws<InvalidNameException>(() => SafeFileName.ValidateExact(name)).Message);
+
+    [Fact]
+    public void ValidateExact_applies_the_same_rules_to_bare_names()
+    {
+        Assert.Equal("b.txt", SafeFileName.ValidateExact("b.txt"));
+        Assert.Throws<InvalidNameException>(() => SafeFileName.ValidateExact("con.txt"));
+    }
+
     [Fact]
     public void Rejects_names_over_255_chars()
     {

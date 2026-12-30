@@ -44,4 +44,15 @@ public static class SafeFileName
 
         return name;
     }
+
+    /// <summary>
+    /// For names the user types (rename, copy as): the same rules, but a separator is an error rather than something
+    /// to strip. Renaming to "x/y" must fail, not quietly become "y".
+    /// </summary>
+    public static string ValidateExact(string? name)
+    {
+        if (name is not null && name.IndexOfAny(Separators) >= 0)
+            throw new InvalidNameException(name, @"a name can't contain '/' or '\'");
+        return Validate(name);
+    }
 }

@@ -125,10 +125,14 @@ export async function connect(debugPort) {
       await send('Page.navigate', { url });
       await loaded;
     },
-    /** Trusted key press (isTrusted), so the browser's own handling (e.g. Esc closing a dialog) applies. */
+    /**
+     * Trusted key press (isTrusted), so the browser's own handling applies (Esc closing a dialog, Enter submitting a
+     * form). Enter must carry text "": without it the browser treats it as a non-character key and doesn't submit.
+     */
     async key(key) {
+      const text = key === 'Enter' ? String.fromCharCode(13) : undefined;
       for (const type of ['keyDown', 'keyUp'])
-        await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: key === 'Escape' ? 27 : key === 'Enter' ? 13 : 0 });
+        await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: key === 'Escape' ? 27 : key === 'Enter' ? 13 : 0, text: type === 'keyDown' ? text : undefined });
     },
     async type(text) { await send('Input.insertText', { text }); },
     async clickAt(x, y) {

@@ -17,10 +17,12 @@ public sealed class FileBrowserExceptionHandler(IProblemDetailsService problems,
     {
         var (status, title) = exception switch
         {
-            InvalidPathException or InvalidNameException => (StatusCodes.Status400BadRequest, exception.Message),
+            InvalidPathException or InvalidNameException or CannotModifyRootException or IntoItselfException
+                => (StatusCodes.Status400BadRequest, exception.Message),
             OutsideRootException or ReadOnlyModeException => (StatusCodes.Status403Forbidden, exception.Message),
             EntryNotFoundException => (StatusCodes.Status404NotFound, exception.Message),
-            EntryExistsException => (StatusCodes.Status409Conflict, exception.Message),
+            EntryExistsException or FolderNotEmptyException or ContainsHiddenItemsException
+                => (StatusCodes.Status409Conflict, exception.Message),
             FileNotFoundException or DirectoryNotFoundException => (StatusCodes.Status404NotFound, "Not found."),
             UnauthorizedAccessException => (StatusCodes.Status403Forbidden, "Access denied."),
             IOException => (StatusCodes.Status409Conflict, "The file is in use or was changed."), // after its subclasses
