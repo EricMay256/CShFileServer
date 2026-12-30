@@ -84,6 +84,9 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
   root.addEventListener('change', onSelectionChange);
   // Windowed rendering follows scrolling and resizing (at most once per frame).
   table.addEventListener('scroll', queueWindow, { passive: true });
+  // Focusing a row scrolls it into view at once, but the scroll event (and so the redraw) waits a frame; a fast Tab
+  // could leave the last drawn row in between. Redraw right away instead (a no-op if the window hasn't moved).
+  body.addEventListener('focusin', () => renderWindow());
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(queueWindow).observe(table);
   const commitSearch = debounce(q => {
     if (q === state.q) return;
@@ -167,6 +170,41 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
   }
 
   function renderView() {
+    const focus = focusedControl();           // rows and header are rebuilt below: put keyboard focus back afterwards
+    try {
+      renderViewContent();
+    } finally {
+      restoreFocus(focus);
+    }
+  }
+
+  /**
+   * What has keyboard focus, described so it can be found again after a redraw: a row's control by the entry's path
+   * (order may change: a re-sort), or a header control. Removing the focused element would otherwise drop focus to
+   * <body>, sending a keyboard user back to the start of the dialog.
+   */
+  function focusedControl() {
+    const active = document.activeElement;
+    if (!active || !root.contains(active)) return null;
+    const row = active.closest('.row[data-path]');
+    if (row) {
+      const control = ['.select-box', 'a.name', 'a.folder-link'].find(selector => active.matches(selector));
+      return control ? { path: row.dataset.path, control } : null;
+    }
+    if (active.matches('button[data-sort]')) return { sort: active.dataset.sort };
+    if (active.matches('.select-all')) return { selectAll: true };
+    return null;
+  }
+
+  function restoreFocus(focus) {
+    if (!focus || (document.activeElement && document.activeElement !== document.body)) return;   // focus wasn't lost
+    const target = focus.sort ? headerRow.querySelector(`button[data-sort="${focus.sort}"]`)
+      : focus.selectAll ? headerRow.querySelector('.select-all')
+        : body.querySelector(`.row[data-path="${CSS.escape(focus.path)}"] ${focus.control}`);
+    target?.focus({ preventScroll: true });
+  }
+
+  function renderViewContent() {
     const searching = view.kind === 'search' || (view.kind === 'error' && state.q);
     table.classList.toggle('searching', Boolean(searching));
     renderHeader(searching);
@@ -270,7 +308,11 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
       el.style.height = `${rows * height}px`;               // CSSOM, not a style attribute: allowed by the CSP
       return el;
     };
+    // Tabbing to a row near the window's edge scrolls it into view, which moves the window: keep that row focused,
+    // so Tab carries on into the rows that just appeared.
+    const focus = focusedControl();
     body.replaceChildren(spacer(first), rowsFragment(first, last), spacer(sorted.length - last));
+    restoreFocus(focus);
   }
 
   function entryRow(entry, searching, index) {
@@ -278,7 +320,7 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
       ? folderLink(entry.path, entry.name, 'name dir')
       : h('a', { class: 'name file', href: api.downloadUrl(entry.path), download: entry.name }, entry.name);
     const folder = parentPath(entry.path);
-    return h('div', { class: 'row', role: 'row', 'aria-rowindex': index + 2 },   // 1 is the header row
+    return h('div', { class: 'row', role: 'row', 'aria-rowindex': index + 2, dataset: { path: entry.path } },   // 1 is the header row
       h('div', { class: 'cell select', role: 'cell' },
         h('input', { type: 'checkbox', class: 'select-box', 'aria-label': `Select ${entry.name}`, checked: selected.has(entry.path), dataset: { path: entry.path } })),
       h('div', { class: 'cell name', role: 'cell' }, name),

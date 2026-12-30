@@ -135,7 +135,7 @@ export async function connect(debugPort) {
     async key(key) {
       const text = key === 'Enter' ? String.fromCharCode(13) : undefined;
       for (const type of ['keyDown', 'keyUp'])
-        await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: key === 'Escape' ? 27 : key === 'Enter' ? 13 : 0, text: type === 'keyDown' ? text : undefined });
+        await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: { Escape: 27, Enter: 13, Tab: 9 }[key] ?? 0, text: type === 'keyDown' ? text : undefined });
     },
     async type(text) { await send('Input.insertText', { text }); },
     async clickAt(x, y) {

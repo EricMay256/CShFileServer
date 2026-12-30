@@ -31,4 +31,19 @@ export default async function large(page, { baseUrl, root }) {
   await page.waitFor(named('f-2999.txt'), 'the end again');
   page.check('the selection survives its row leaving and re-entering the DOM',
     await page.evaluate(`return document.querySelector('.select-box[data-path="many/f-2999.txt"]').checked`));
+
+  // Keyboard: Tab must carry on past the rows first drawn. (Before the fix, redrawing the window removed the focused
+  // row and focus fell back to <body>, restarting at the top of the dialog.)
+  await page.evaluate(`${table}.scrollTop = 0`);
+  await page.waitFor(named('f-0000.txt'), 'top again');
+  await page.evaluate(`document.querySelector('.rows a.name').focus()`);
+  for (let i = 0; i < 160; i++) await page.key('Tab');                // two stops per row: checkbox, name
+  const focused = await page.evaluate(`const a = document.activeElement; return { row: Number(a.closest('.row')?.getAttribute('aria-rowindex') ?? 0), inDom: document.querySelectorAll('.rows .row').length }`);
+  page.check("Tab moves on through rows that weren't drawn at first", focused.row > 60, `focus on row ${focused.row}`);
+
+  await page.evaluate(`document.querySelector('button[data-sort=size]').focus()`);
+  await page.key('Enter');
+  await page.waitFor(`document.querySelector('[role=columnheader].size')?.getAttribute('aria-sort') === 'ascending'`, 'sorted by size');
+  page.check('sorting from the keyboard keeps focus on the sort button',
+    await page.evaluate(`return document.activeElement?.dataset.sort === 'size'`));
 }
