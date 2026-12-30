@@ -17,6 +17,16 @@ public sealed class UploadTests : IAsyncLifetime
 
     private string Physical(string virtualPath) => Path.Combine(_host.Root, virtualPath.Replace('/', Path.DirectorySeparatorChar));
 
+    /// <summary>
+    /// Every file in the test's tree, inside the root or not. Leaves out the saved folder totals, which the app writes in
+    /// the background at any moment.
+    /// </summary>
+    private string[] FilesExceptSavedTotals()
+    {
+        var state = Path.Combine(_host.Tree.Root, "state") + Path.DirectorySeparatorChar;
+        return FileBrowserHost.AllFiles(_host.Tree.Root).Where(f => !f.StartsWith(state, StringComparison.Ordinal)).Order().ToArray();
+    }
+
     private void AssertNoTempFiles()
         => Assert.DoesNotContain(FileBrowserHost.AllFiles(_host.Tree.Root), f => f.EndsWith(".upload", StringComparison.Ordinal));
 
@@ -53,11 +63,11 @@ public sealed class UploadTests : IAsyncLifetime
     [InlineData("name.")]                   // trailing dot
     public async Task Rejects_hostile_file_names(string clientName)
     {
-        var before = FileBrowserHost.AllFiles(_host.Tree.Root).Length;
+        var before = FilesExceptSavedTotals();
 
         var body = await _host.AssertProblemAsync(await _host.Upload("sub", clientName), HttpStatusCode.BadRequest);
 
-        Assert.Equal(before, FileBrowserHost.AllFiles(_host.Tree.Root).Length);
+        Assert.Equal(before, FilesExceptSavedTotals());
         Assert.Contains("Invalid file name", body);
         AssertNoTempFiles();
     }

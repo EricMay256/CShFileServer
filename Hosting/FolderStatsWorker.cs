@@ -19,7 +19,7 @@ public sealed class FolderStatsWorker(FolderStats stats, PathGuard guard, Folder
         await Task.Yield();                       // return to the host at once: startup must not wait for disk
 
         stats.Load();
-        using var watcher = TryWatch();
+        using var watcher = TryWatch(ct);
         // Saved numbers can't prove themselves: a file edited while the app was down doesn't change its folder's
         // timestamp. So every folder is recounted (direct entries only), in the background.
         stats.InvalidateAll();
@@ -68,7 +68,7 @@ public sealed class FolderStatsWorker(FolderStats stats, PathGuard guard, Folder
     }
 
     /// <summary>A watcher on the whole root; every event becomes a rescan of the folder that changed.</summary>
-    private FileSystemWatcher? TryWatch()
+    private FileSystemWatcher? TryWatch(CancellationToken stopping)
     {
         try
         {
@@ -85,6 +85,9 @@ public sealed class FolderStatsWorker(FolderStats stats, PathGuard guard, Folder
             // Events were lost (buffer overflow): only a full recount can be trusted now.
             watcher.Error += (_, e) =>
             {
+                // Shutting down: nothing is left to recount, and the logger may already be disposed. This runs on a
+                // background thread, where an exception would end the process.
+                if (stopping.IsCancellationRequested) return;
                 log.LogWarning("Folder stats: file watcher lost events ({Message}); recounting everything.", e.GetException().Message);
                 stats.InvalidateAll();
             };

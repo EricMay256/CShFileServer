@@ -92,6 +92,9 @@ internal sealed class FileBrowserHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Http.Dispose();
+        // Stop first, as Run() does. Disposing alone doesn't wait for background work, and the file watcher would still be
+        // running when its folder is deleted below.
+        await _app.StopAsync(CancellationToken.None);
         await _app.DisposeAsync();
         Tree.Dispose();
     }
