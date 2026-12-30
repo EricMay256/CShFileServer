@@ -6,7 +6,12 @@ import { readState, toSearch } from './router.js';
 
 const dialog = document.getElementById('browser-dialog');
 const trigger = document.getElementById('open-browser');
-const browser = createFileBrowser(document.getElementById('browser'), { onNavigate: navigate });
+const browser = createFileBrowser(document.getElementById('browser'), {
+  // Only while it's on screen. A search still waiting for a pause in typing can fire just after the dialog closed, and
+  // its state says open=1, so it would open the dialog again. Checked here rather than in the 'close' event, which
+  // comes with the next drawn frame: on a busy machine that can be after the search. Reopening calls show(), which drops the search.
+  onNavigate: (state, options) => { if (dialog.open) navigate(state, options); },
+});
 
 function navigate(state, { replace = false } = {}) {
   // '' as a URL would mean "the current URL" (query and all), so the default state needs the bare path.

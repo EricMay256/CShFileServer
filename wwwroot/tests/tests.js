@@ -281,13 +281,13 @@ const listing = (path, entries) => ({
   fileCount: entries.filter(e => !e.isDirectory).length,
   totalBytes: entries.reduce((n, e) => n + (e.isDirectory ? 0 : e.size), 0),
 });
-async function mount(listings, state = DEF, { api = fakeApi(listings), dialogs = answering() } = {}) {
+async function mount(listings, state = DEF, { api = fakeApi(listings), dialogs = answering(), searchDelayMs } = {}) {
   const root = document.createElement('div');
   // Connected (but hidden): a checkbox's click() only fires 'change' when the element is in a document.
   root.hidden = true;
   document.body.append(root);
   const navigations = [];
-  const browser = createFileBrowser(root, { api, dialogs, onNavigate: (s, o) => navigations.push([s, o]) });
+  const browser = createFileBrowser(root, { api, dialogs, searchDelayMs, onNavigate: (s, o) => navigations.push([s, o]) });
   browser.show(state);
   await tick();
   return { root, browser, navigations, api };
@@ -467,6 +467,26 @@ test('component', 'folders are real links that navigate in-app; files are downlo
   eq(root.querySelector('.rows a.name.file').getAttribute('href'), 'api/files/download?path=a%20b.txt');
   folder.click();
   eq(navigations, [[{ ...DEF, path: 'docs', sort: 'size' }, {}]]);
+}, { dom: true });
+/** Types into the search box the way a user does: the search itself waits for a pause. */
+const typeSearch = (root, text) => {
+  const input = root.querySelector('.search-input');
+  input.value = text;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+};
+test('component', 'a search still waiting for a pause is dropped when the host shows another view', async () => {
+  const { root, browser, navigations } = await mount({ '': listing('', []), docs: listing('docs', []) }, DEF, { searchDelayMs: 20 });
+  typeSearch(root, 'report');
+  browser.show({ ...DEF, path: 'docs' });                     // e.g. a folder link, or Back
+  await delay(60);
+  eq(navigations, []);
+}, { dom: true });
+test('component', 'a refresh does not drop a search the user is still typing', async () => {
+  const { root, browser, navigations } = await mount({ '': listing('', []) }, DEF, { searchDelayMs: 20 });
+  typeSearch(root, 'report');
+  browser.refresh();                                          // e.g. an upload finished while the user was typing
+  await delay(60);
+  eq(navigations, [[{ ...DEF, q: 'report' }, { replace: false }]]);
 }, { dom: true });
 test('component', 'sort headers report and toggle the sort', async () => {
   const { root, navigations } = await mount({ '': listing('', []) }, { ...DEF, sort: 'size' });

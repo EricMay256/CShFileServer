@@ -114,6 +114,9 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
   // ---------- state -> screen ----------
 
   function show(next) {
+    // Another view replaces what the user was typing: a search still waiting for a pause would drag them back out of it.
+    // refresh() passes the same state again (an upload finished, totals are still counting) and must not lose the typing.
+    if (next !== state) commitSearch.cancel();
     state = next;
     // Don't overwrite what the user is typing ahead of the debounce; do follow Back/Forward and links.
     if (document.activeElement !== searchInput) searchInput.value = next.q;

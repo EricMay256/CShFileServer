@@ -52,6 +52,19 @@ export default async function dialog(page, { baseUrl }) {
   await page.waitFor(closedAt('?path=docs'), 'closed by button');
   page.check('the close button closes it', true);
 
+  // Typing and closing in one step, so the search is certainly still waiting for its pause (250 ms) when the dialog closes.
+  await page.clickOn('#open-browser');
+  await page.waitFor(`location.search === '?open=1&path=docs' && document.getElementById('browser-dialog').open`, 'open again');
+  await page.evaluate(`
+    const input = document.querySelector('.search-input');
+    input.value = 'report';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('close-browser').click();`);
+  await new Promise(resolve => setTimeout(resolve, 600));
+  const reopened = await isOpen();                    // before the URL: it follows the 'close' event, a frame later
+  await page.waitFor(closedAt('?path=docs'), 'closed right after typing');
+  page.check('closing right after typing stays closed: the waiting search is dropped', !reopened);
+
   await page.goto(`${baseUrl}/?open=1&path=docs/archive`);
   await page.waitFor(`document.getElementById('browser-dialog')?.open && document.querySelector('.crumbs [aria-current]')?.textContent === 'archive'`, 'deep link');
   page.check('a deep link opens the dialog straight at the folder', true);
