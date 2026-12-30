@@ -32,6 +32,8 @@ dotnet run --launch-profile http        # http://localhost:5120
 ```
 
 Open the URL and click **Browse files…**. By default it browses the bundled `SampleContent` folder.
+To undo your changes to it, run `node tools/reset-sample-content.mjs`: it **deletes everything in `SampleContent`**,
+including files you added, and writes the original files again.
 
 **HTTPS** (`https://localhost:7146`; plain HTTP then redirects there): run `dotnet dev-certs https --trust` once, then
 `dotnet run --launch-profile https`. If you recently updated the SDK and HTTPS fails although you trusted a
@@ -113,7 +115,7 @@ Error codes:
 |---|---|
 | `dotnet test` (in `TestProject/`) | **274** server tests: unit (path rules, names, search, folder totals) and API tests against the real app on a random port. |
 | `node --test wwwroot/tests/node.test.mjs` | Client tests that don't need a DOM (Node 22+, nothing to install). |
-| `/tests/` in the browser, while `dotnet run` is running | **All 54** client tests, including DOM and component tests. The page isn't published. |
+| `/tests/` in the browser, while `dotnet run` is running | **All 55** client tests, including DOM and component tests. The page isn't published. |
 | `node tools/e2e/run.mjs` | **47** end-to-end checks in headless Edge or Chrome (`BROWSER_PATH` to choose). It starts its own app on a temporary copy of `SampleContent` and also runs the client test page. Add suite names to run a subset: `unit browse dialog operations large`. |
 | `node tools/perf/measure.mjs` | The performance measurements in [docs/performance.md](docs/performance.md). Builds a 100k-file test folder once. |
 

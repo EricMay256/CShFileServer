@@ -440,6 +440,17 @@ test('component', 'shows server counts, and a missing folder as a message with a
   ok(root.querySelector('.rows').textContent.includes("'/gone' was not found."));
   eq(root.querySelector('.rows a[data-nav=""]')?.textContent, 'Go to the root folder');
 }, { dom: true });
+test('component', 'every upload row names its target folder, whether it starts at once or waits', async () => {
+  const { root } = await mount({ docs: listing('docs', []) }, { ...DEF, path: 'docs' });
+  const picked = new DataTransfer();
+  for (const name of ['1.txt', '2.txt', '3.txt', '4.txt']) picked.items.add(new File(['x'], name));   // 3 start, 1 waits
+  const input = root.querySelector('input[type=file]');
+  input.files = picked.files;
+  input.dispatchEvent(new Event('change'));
+  await delay(10);
+  eq([...root.querySelectorAll('.upload-name')].map(e => e.textContent),
+    ['1.txt → /docs', '2.txt → /docs', '3.txt → /docs', '4.txt → /docs']);
+}, { dom: true });
 
 /** Runs every test (skipping DOM tests without a DOM); calls report(result) as each finishes. */
 export async function run(report) {

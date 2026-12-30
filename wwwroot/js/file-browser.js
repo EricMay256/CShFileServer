@@ -571,18 +571,20 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
     const files = [...fileList];
     if (!files.length) return;
     const folder = state.path;
-    const batch = uploadAll(files, (file, opts) => api.uploadFile(folder, file, opts), { onChange: renderUpload });
+    // The first uploads start, and call onChange, before uploadAll returns, so the folder is passed along
+    // rather than set on the items afterwards.
+    const render = item => renderUpload(item, folder);
+    const batch = uploadAll(files, (file, opts) => api.uploadFile(folder, file, opts), { onChange: render });
     for (const item of batch.items) {
-      item.folder = folder;
       uploads.push(item);
-      renderUpload(item);
+      render(item);
     }
     await batch.done;
     listingCache.delete(folder);
     if (!state.q && state.path === folder) refresh();
   }
 
-  function renderUpload(item) {
+  function renderUpload(item, folder) {
     let row = uploadRows.get(item);
     if (!row) {
       row = {
@@ -591,7 +593,7 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
         cancel: h('button', { type: 'button', class: 'link-button', onclick: () => item.cancel() }, 'Cancel'),
       };
       row.li = h('li', { class: 'upload' },
-        h('span', { class: 'upload-name' }, item.file.name, h('span', { class: 'upload-target' }, ` → /${item.folder}`)),
+        h('span', { class: 'upload-name' }, item.file.name, h('span', { class: 'upload-target' }, ` → /${folder}`)),
         row.progress, row.text, row.cancel);
       uploadRows.set(item, row);
       uploadList.append(row.li);
