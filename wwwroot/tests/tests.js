@@ -3,7 +3,7 @@
 //   /tests/ in a browser (dotnet run)          everything, including h() and the component
 // This folder is never published (see TestProject.csproj).
 
-import { ApiError, problemMessage } from '../js/api.js';
+import { ApiError, problemMessage, uploadFile } from '../js/api.js';
 import { debounce, latestOnly } from '../js/async.js';
 import { copyName, nameSelection } from '../js/dialogs.js';
 import { h } from '../js/dom.js';
@@ -185,6 +185,48 @@ test('upload', 'at most `concurrency` uploads run at once, and all finish', asyn
   eq(peak, 3);
   eq(items.map(i => i.status), Array(7).fill('done'));
 });
+/** Runs fn(file, sends) with a fake server. The file can't be read, or sent, until `blockedMs` after its first use. */
+async function withBlockedFile({ blockedMs, online = true }, fn) {
+  const real = { fetch: globalThis.fetch, XMLHttpRequest: globalThis.XMLHttpRequest };
+  const file = new File(['x'], 'a.pdf'), stream = file.stream.bind(file), sends = [];
+  let since;
+  const blocked = () => Date.now() - (since ??= Date.now()) < blockedMs;
+  file.stream = () => blocked() ? new ReadableStream({ start: c => c.error(new TypeError('network error')) }) : stream();
+  globalThis.fetch = async () => { throw new TypeError('offline'); };      // the size limit: unknown, so not checked
+  globalThis.XMLHttpRequest = class {
+    upload = {};
+    open() {}
+    abort() {}
+    async send() {
+      const fails = blocked() || !online;
+      sends.push(fails ? 'failed' : 'sent');
+      await tick();
+      if (fails) return this.onerror();
+      this.status = 201;
+      this.response = { name: file.name };
+      this.onload();
+    }
+  };
+  try { await fn(file, sends); } finally { Object.assign(globalThis, real); }
+}
+test('upload', 'a file blocked for a moment (virus scan) is sent again once it can be read', () =>
+  withBlockedFile({ blockedMs: 400 }, async (file, sends) => {
+    eq(await uploadFile('', file), { name: 'a.pdf' });
+    eq(sends, ['failed', 'sent']);
+  }));
+test('upload', 'a readable file is never sent twice: the first one may have been saved', () =>
+  withBlockedFile({ blockedMs: 0, online: false }, async (file, sends) => {
+    ok((await rejects(uploadFile('', file), 'ApiError')).message.startsWith("Can't reach the server."));
+    eq(sends, ['failed']);
+  }));
+test('upload', 'cancelling works while waiting for a blocked file', () =>
+  withBlockedFile({ blockedMs: 60_000 }, async (file, sends) => {
+    const controller = new AbortController();
+    const upload = uploadFile('', file, { signal: controller.signal });
+    setTimeout(() => controller.abort(), 100);
+    await rejects(upload, 'AbortError');
+    eq(sends, ['failed']);
+  }));
 test('upload', 'one failure does not stop the others', async () => {
   const send = async f => { if (f === 'bad') throw new ApiError(409, { title: "'/bad' already exists." }); return {}; };
   const { items, done } = uploadAll(['a', 'bad', 'c'], send, { concurrency: 1 });
@@ -440,16 +482,79 @@ test('component', 'shows server counts, and a missing folder as a message with a
   ok(root.querySelector('.rows').textContent.includes("'/gone' was not found."));
   eq(root.querySelector('.rows a[data-nav=""]')?.textContent, 'Go to the root folder');
 }, { dom: true });
-test('component', 'every upload row names its target folder, whether it starts at once or waits', async () => {
-  const { root } = await mount({ docs: listing('docs', []) }, { ...DEF, path: 'docs' });
+/** Chooses files to upload, as the file picker would. */
+function choose(root, ...names) {
   const picked = new DataTransfer();
-  for (const name of ['1.txt', '2.txt', '3.txt', '4.txt']) picked.items.add(new File(['x'], name));   // 3 start, 1 waits
+  for (const name of names) picked.items.add(new File(['x'], name));
   const input = root.querySelector('input[type=file]');
   input.files = picked.files;
   input.dispatchEvent(new Event('change'));
+}
+const uploadRow = (root, name) => [...root.querySelectorAll('.upload')].find(r => r.querySelector('.upload-name').textContent.startsWith(name));
+const buttons = row => [...row.querySelectorAll('button')].filter(b => !b.hidden).map(b => b.textContent);
+const press = (row, label) => [...row.querySelectorAll('button')].find(b => b.textContent === label && !b.hidden).click();
+
+test('component', 'every upload row names its target folder, whether it starts at once or waits', async () => {
+  const { root } = await mount({ docs: listing('docs', []) }, { ...DEF, path: 'docs' });
+  choose(root, '1.txt', '2.txt', '3.txt', '4.txt');           // 3 start at once, 1 waits
   await delay(10);
   eq([...root.querySelectorAll('.upload-name')].map(e => e.textContent),
     ['1.txt → /docs', '2.txt → /docs', '3.txt → /docs', '4.txt → /docs']);
+}, { dom: true });
+test('component', 'Retry sends a failed upload again: same row, same folder, even after navigating away', async () => {
+  const listings = { docs: listing('docs', []), '': listing('', []) }, api = fakeApi(listings), sent = [];
+  let online = false;
+  api.uploadFile = async (path, f) => { sent.push(`${path}/${f.name}`); if (f.name === 'b.txt' && !online) throw new ApiError(0, null, 'offline'); return {}; };
+  const { root, browser } = await mount(listings, { ...DEF, path: 'docs' }, { api });
+  const names = () => [...root.querySelectorAll('.upload-name')].map(e => e.textContent);
+  choose(root, 'a.txt', 'b.txt', 'c.txt');
+  await delay(10);
+  eq(['a.txt', 'b.txt'].map(n => buttons(uploadRow(root, n))), [[], ['Retry']]);
+  browser.show(DEF);
+  await tick();
+  press(uploadRow(root, 'b.txt'), 'Retry');                  // still offline: fails again, and can be retried again
+  await delay(10);
+  eq([uploadRow(root, 'b.txt').dataset.status, buttons(uploadRow(root, 'b.txt'))], ['failed', ['Retry']]);
+  online = true;
+  press(uploadRow(root, 'b.txt'), 'Retry');
+  await delay(10);
+  eq([uploadRow(root, 'b.txt').dataset.status, buttons(uploadRow(root, 'b.txt'))], ['done', []]);
+  eq(names(), ['a.txt → /docs', 'b.txt → /docs', 'c.txt → /docs']);
+  eq(sent, ['docs/a.txt', 'docs/b.txt', 'docs/c.txt', 'docs/b.txt', 'docs/b.txt']);
+  root.querySelector('.uploads .link-button').click();        // Clear finished: nothing of the old attempts is left
+  eq([names(), root.querySelector('.uploads').hidden], [[], true]);
+}, { dom: true });
+test('component', 'Retry is not offered for a file that can never be accepted, or a cancelled one', async () => {
+  const api = fakeApi({ '': listing('', []) });
+  const status = { 'big.bin': 413, 'bad.txt': 400, 'taken.txt': 409, 'server.txt': 500 };
+  api.uploadFile = (path, f, { signal }) => new Promise((_, reject) => {
+    if (status[f.name]) reject(new ApiError(status[f.name], null));
+    signal.addEventListener('abort', () => reject(signal.reason));
+  });
+  const { root } = await mount({ '': listing('', []) }, DEF, { api });
+  choose(root, 'big.bin', 'bad.txt', 'taken.txt', 'server.txt', 'cancelled.txt');
+  await delay(10);
+  press(uploadRow(root, 'cancelled.txt'), 'Cancel');
+  await delay(10);
+  eq(['big.bin', 'bad.txt', 'taken.txt', 'server.txt', 'cancelled.txt'].map(n => buttons(uploadRow(root, n))), [[], [], ['Retry'], ['Retry'], []]);
+}, { dom: true });
+test('component', 'keyboard focus stays in the uploads panel through a retry', async () => {
+  const api = fakeApi({ '': listing('', []) });
+  let online = false;
+  api.uploadFile = async () => { await delay(5); if (!online) throw new ApiError(0, null, 'offline'); return {}; };
+  const { root } = await mount({ '': listing('', []) }, DEF, { api });
+  root.hidden = false;                                        // hidden elements can't take focus
+  try {
+    choose(root, 'a.txt');
+    await delay(20);
+    const seen = [], look = () => seen.push(document.activeElement.textContent);
+    const retry = () => { const b = [...uploadRow(root, 'a.txt').querySelectorAll('button')].find(x => x.textContent === 'Retry'); b.focus(); b.click(); };
+    retry(); look();
+    await delay(20); look();                                  // failed again
+    online = true;
+    retry(); await delay(20); look();                         // done: the row has no buttons left
+    eq(seen, ['Cancel', 'Retry', 'Clear finished']);
+  } finally { root.hidden = true; }
 }, { dom: true });
 
 /** Runs every test (skipping DOM tests without a DOM); calls report(result) as each finishes. */

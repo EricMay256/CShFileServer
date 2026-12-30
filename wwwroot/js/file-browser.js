@@ -567,10 +567,9 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
     fileInput.value = '';                   // choosing the same file again must fire 'change' again
   }
 
-  async function startUploads(fileList) {
+  async function startUploads(fileList, folder = state.path) {
     const files = [...fileList];
     if (!files.length) return;
-    const folder = state.path;
     // The first uploads start, and call onChange, before uploadAll returns, so the folder is passed along
     // rather than set on the items afterwards.
     const render = item => renderUpload(item, folder);
@@ -584,6 +583,17 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
     if (!state.q && state.path === folder) refresh();
   }
 
+  /** Sends a failed file again, as a new upload that takes over the old one's place in the list. */
+  function retryUpload(item, folder) {
+    const oldRow = uploadRows.get(item);
+    uploadRows.delete(item);
+    uploads.splice(uploads.indexOf(item), 1);
+    startUploads([item.file], folder);                       // adds its row, at the end, before returning
+    const row = uploadRows.get(uploads.at(-1));
+    oldRow.li.replaceWith(row.li);
+    row.cancel.focus();
+  }
+
   function renderUpload(item, folder) {
     let row = uploadRows.get(item);
     if (!row) {
@@ -591,10 +601,11 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
         progress: h('progress', { max: 1, value: 0 }),
         text: h('span', { class: 'upload-status' }),
         cancel: h('button', { type: 'button', class: 'link-button', onclick: () => item.cancel() }, 'Cancel'),
+        retry: h('button', { type: 'button', class: 'link-button', onclick: () => retryUpload(item, folder) }, 'Retry'),
       };
       row.li = h('li', { class: 'upload' },
         h('span', { class: 'upload-name' }, item.file.name, h('span', { class: 'upload-target' }, ` → /${folder}`)),
-        row.progress, row.text, row.cancel);
+        row.progress, row.text, row.cancel, row.retry);
       uploadRows.set(item, row);
       uploadList.append(row.li);
       uploadsPanel.hidden = false;
@@ -608,7 +619,11 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
       cancelled: 'Cancelled',
       failed: item.error?.message ?? 'Failed',
     }[item.status];
+    const hadFocus = row.li.contains(document.activeElement);
     row.cancel.hidden = item.status !== 'queued' && item.status !== 'uploading';
+    // Not for a file the server never accepts: a bad name (400) or too big (413). A name that's taken can be freed.
+    row.retry.hidden = item.status !== 'failed' || [400, 413].includes(item.error?.status);
+    if (hadFocus && row.cancel.hidden) (row.retry.hidden ? clearUploadsButton : row.retry).focus();
   }
 
   function clearFinishedUploads() {

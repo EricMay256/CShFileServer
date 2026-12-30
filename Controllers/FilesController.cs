@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
+using TestProject.Configuration;
 using TestProject.Contracts;
 using TestProject.FileSystem;
 
@@ -13,7 +14,7 @@ namespace TestProject.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/files")]
-public sealed class FilesController(FileSystemService files) : ControllerBase
+public sealed class FilesController(FileSystemService files, FileBrowserOptions options) : ControllerBase
 {
     /// <summary>GET api/files?path=a/b — the folder's children with counts and sizes.</summary>
     [HttpGet]
@@ -38,6 +39,10 @@ public sealed class FilesController(FileSystemService files) : ControllerBase
             entityTag: etag,
             enableRangeProcessing: true);
     }
+
+    /// <summary>GET api/files/limits — the largest file an upload may contain.</summary>
+    [HttpGet("limits")]
+    public UploadLimits Limits() => new(options.MaxUploadBytes);
 
     /// <summary>POST api/files/upload?path=a (multipart, field "file") — one file per request; 409 if the name is taken.</summary>
     [HttpPost("upload")]

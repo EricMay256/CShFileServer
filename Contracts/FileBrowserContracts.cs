@@ -34,6 +34,12 @@ public sealed record DirectoryListing(
     FolderTotals? Totals = null);
 
 /// <summary>
+/// What an upload may be, so the client can refuse a file before sending it: a server that rejects a large body closes
+/// the connection while the browser is still sending, and the browser then reports a network failure, not the reason.
+/// </summary>
+public sealed record UploadLimits(long MaxFileBytes);
+
+/// <summary>
 /// Body of move and copy. <see cref="Destination"/> is the target FOLDER ("" or null = the root); <see cref="Name"/> is
 /// the new name (null = keep the current one). Rename = move to the same folder with a new name.
 /// </summary>

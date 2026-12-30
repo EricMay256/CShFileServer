@@ -154,7 +154,7 @@ a:hover { text-decoration: underline; }
 .uploads { border: 1px solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; }
 .uploads-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: .4rem; }
 .upload-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
-.upload { display: grid; grid-template-columns: minmax(0, 1fr) 8rem 10rem auto; gap: .75rem; align-items: center; }
+.upload { display: grid; grid-template-columns: minmax(0, 1fr) 8rem 10rem 3.25rem; gap: .75rem; align-items: center; }
 .upload-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .upload-target { color: var(--muted); }
 .upload progress { width: 100%; }
@@ -175,6 +175,6 @@ a:hover { text-decoration: underline; }
   .row { grid-template-columns: 2.25rem minmax(0, 1fr) 6rem; }
   .table.searching .row { grid-template-columns: 2.25rem minmax(0, 1fr) 6rem; }
   .cell.modified, .cell.folder { display: none; }
-  .upload { grid-template-columns: minmax(0, 1fr) 5rem auto; }
+  .upload { grid-template-columns: minmax(0, 1fr) 5rem 3.25rem; }
   .upload progress { display: none; }
 }

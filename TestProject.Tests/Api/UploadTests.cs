@@ -178,25 +178,37 @@ public sealed class UploadPolicyTests
         Assert.Contains("read-only", body);
     }
 
-    [Fact]
-    public async Task Oversized_uploads_are_rejected_and_leave_nothing_behind()
+    [Theory]
+    [InlineData(1_001, "Multipart body length limit 1000 exceeded")]   // the file is over the limit
+    [InlineData(50_000, "Request body too large")]                     // so is the request: refused without reading it
+    public async Task Oversized_uploads_are_rejected_and_leave_nothing_behind(int size, string reason)
     {
         await using var host = await FileBrowserHost.StartAsync("MaxUploadBytes=1000");
 
-        var response = await host.Upload("", "big.bin", new string('x', 5_000));
+        var response = await host.Upload("", "big.bin", new string('x', size));
 
         // Kestrel raises 413, but [ApiController] model binding turns the failed form read into a 400 validation
         // problem (verified). A true 413 would need the action to read the form itself.
         var body = await host.AssertProblemAsync(response, HttpStatusCode.BadRequest);
-        Assert.Contains("Request body too large", body);
+        Assert.Contains(reason, body);
         Assert.False(File.Exists(Path.Combine(host.Root, "big.bin")));
         Assert.DoesNotContain(FileBrowserHost.AllFiles(host.Root), f => f.EndsWith(".upload", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task Uploads_within_the_limit_succeed()
+    [Theory]
+    [InlineData(100)]
+    [InlineData(1_000)]   // the limit is the file's size, not the request's
+    public async Task Uploads_within_the_limit_succeed(int size)
     {
         await using var host = await FileBrowserHost.StartAsync("MaxUploadBytes=1000");
-        Assert.Equal(HttpStatusCode.Created, (await host.Upload("", "small.bin", new string('x', 100))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await host.Upload("", "small.bin", new string('x', size))).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_limit_is_published_for_the_client()
+    {
+        await using var host = await FileBrowserHost.StartAsync("MaxUploadBytes=1000");
+        var limits = await host.Http.GetFromJsonAsync<UploadLimits>("api/files/limits", TestContext.Current.CancellationToken);
+        Assert.Equal(1000, limits!.MaxFileBytes);
     }
 }

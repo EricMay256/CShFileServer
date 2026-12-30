@@ -19,6 +19,7 @@ public sealed class FileBrowserOptions
     /// <summary>When true, every mutating operation is refused (403) and the root need not be writable.</summary>
     public bool ReadOnly { get; set; }
 
+    /// <summary>The largest file that can be uploaded.</summary>
     [Range(1, long.MaxValue)] public long MaxUploadBytes { get; set; } = 200_000_000;
 
     [Range(1, 10_000)] public int MaxSearchResults { get; set; } = 1_000;

@@ -11,6 +11,9 @@ namespace TestProject.Hosting;
 /// <summary>Dependency injection: everything the file browser needs, in one call.</summary>
 public static class FileBrowserServices
 {
+    /// <summary>Room for the multipart boundary and headers around the file in an upload request.</summary>
+    private const long MultipartOverhead = 16 * 1024;
+
     public static IServiceCollection AddFileBrowser(this IServiceCollection services)
     {
         services.AddFileBrowserOptions();
@@ -42,8 +45,10 @@ public static class FileBrowserServices
         // The upload is the only endpoint that accepts a body, so a server-wide limit is equivalent.
         // Side effect: the host reads Kestrel options while it is built, so invalid FileBrowser settings already fail
         // in builder.Build() (verified); ValidateOnStart remains the guarantee if this wiring is ever removed.
+        // MaxUploadBytes is the size of the FILE: the form limit applies to it exactly, the request limit adds the envelope.
         services.AddOptions<KestrelServerOptions>()
-            .Configure<FileBrowserOptions>((kestrel, o) => kestrel.Limits.MaxRequestBodySize = o.MaxUploadBytes);
+            .Configure<FileBrowserOptions>((kestrel, o) => kestrel.Limits.MaxRequestBodySize =
+                Math.Min(o.MaxUploadBytes, long.MaxValue - MultipartOverhead) + MultipartOverhead);
         services.AddOptions<FormOptions>()
             .Configure<FileBrowserOptions>((form, o) => form.MultipartBodyLengthLimit = o.MaxUploadBytes);
 

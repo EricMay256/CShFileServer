@@ -1,6 +1,8 @@
 // The HTTP API. Relative URLs, so the app also works when hosted under a sub-path.
 // Every failure becomes an ApiError whose message is safe to show (the server only puts virtual paths in errors).
 
+import { formatBytes } from './format.js';
+
 export class ApiError extends Error {
   /** @param {number} status 0 for a network failure. @param {object|null} problem the ProblemDetails body. */
   constructor(status, problem, message = problemMessage(status, problem)) {
@@ -17,6 +19,7 @@ export function problemMessage(status, problem) {
   return firstError || problem?.title || `Request failed (HTTP ${status}).`;
 }
 
+const UNREACHABLE = "Can't reach the server. Is it still running?";
 const enc = encodeURIComponent;
 
 export const downloadUrl = path => `api/files/download?path=${enc(path)}`;
@@ -51,17 +54,59 @@ async function request(method, url, body, signal) {
     });
   } catch (e) {
     if (e.name === 'AbortError') throw e;          // replaced by a newer request: not an error
-    throw new ApiError(0, null, "Can't reach the server. Is it still running?");
+    throw new ApiError(0, null, UNREACHABLE);
   }
   if (!response.ok) throw new ApiError(response.status, await response.json().catch(() => null));
   return response.status === 204 ? null : response.json();
 }
 
+/** The largest file the server accepts. Fetched once; a failed fetch isn't remembered. */
+let limitRequest;
+const uploadLimit = () => limitRequest ??= getJson('api/files/limits').then(limits => limits.maxFileBytes)
+  .catch(() => { limitRequest = undefined; return Infinity; });      // unknown: send it, the server decides
+
+/** Whether the browser can read the file now: not for a dropped folder, or a file deleted, locked or being scanned. */
+async function isReadable(file) {
+  const reader = file.stream().getReader();
+  try { await reader.read(); return true; }
+  catch { return false; }
+  finally { reader.cancel().catch(() => {}); }
+}
+
 /**
- * Upload one file into a folder. XHR rather than fetch: fetch still has no portable upload-progress event.
+ * Virus scanners can block a downloaded file for a moment when it's first opened (measured: usually 0.5 s, at most
+ * 2.5 s). The browser reports that exactly like a deleted file or a folder, so those get the same wait.
+ */
+async function becomesReadable(file, signal) {
+  for (const end = Date.now() + 5000; Date.now() < end; ) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    signal?.throwIfAborted();
+    if (await isReadable(file)) return true;
+  }
+  return false;
+}
+
+/**
+ * Upload one file into a folder. The size is checked first: refused by the server, a big file only looks like a lost
+ * connection (it hangs up while the browser is still sending).
  * @returns {Promise<object>} the saved FileEntry. Rejects with ApiError, or AbortError when `signal` aborts.
  */
-export function uploadFile(folderPath, file, { onProgress, signal } = {}) {
+export async function uploadFile(folderPath, file, options = {}) {
+  const limit = await uploadLimit();
+  if (file.size > limit) throw new ApiError(413, null, `Too big to upload. The limit is ${formatBytes(limit)} per file.`);
+  try {
+    return await sendFile(folderPath, file, options);
+  } catch (e) {
+    // Only an unreadable file is sent again: a readable one may have been saved before the connection was lost.
+    if (e.status !== 0 || await isReadable(file)) throw e;
+    if (!await becomesReadable(file, options.signal))
+      throw new ApiError(0, null, "Can't read this file. Folders can't be uploaded, and a file must not be moved, deleted or locked.");
+    return sendFile(folderPath, file, options);
+  }
+}
+
+/** XHR rather than fetch: fetch still has no portable upload-progress event. */
+function sendFile(folderPath, file, { onProgress, signal }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(signal.reason); return; }
     const xhr = new XMLHttpRequest();
@@ -71,7 +116,7 @@ export function uploadFile(folderPath, file, { onProgress, signal } = {}) {
     xhr.onload = () => xhr.status >= 200 && xhr.status < 300
       ? resolve(xhr.response)
       : reject(new ApiError(xhr.status, xhr.response));
-    xhr.onerror = () => reject(new ApiError(0, null, "Can't reach the server. Is it still running?"));
+    xhr.onerror = () => reject(new ApiError(0, null, UNREACHABLE));
     xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
     signal?.addEventListener('abort', () => xhr.abort(), { once: true });
     const form = new FormData();

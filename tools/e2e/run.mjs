@@ -3,7 +3,7 @@
 // SampleContent, so uploads and other changes never touch the real folder. Exit code 1 if any check fails.
 // Optional: E2E_APP_PORT (default 5197), E2E_DEBUG_PORT (default 9333).
 
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import browse from './browse.mjs';
@@ -23,6 +23,11 @@ const root = join(work, 'root');
 cpSync(join(projectDir, 'SampleContent'), root, { recursive: true });
 const uploadFile = join(work, 'e2e-upload.txt');
 writeFileSync(uploadFile, 'uploaded by the end-to-end checks\n');
+const bigFile = join(work, 'too-big.bin');              // one byte over the default MaxUploadBytes; never sent
+writeFileSync(bigFile, '');
+truncateSync(bigFile, 200_000_001);
+const folder = join(work, 'a folder');
+mkdirSync(folder);
 
 let app, browser, page;
 try {
@@ -34,7 +39,7 @@ try {
   for (const [name, suite] of Object.entries(suites)) {
     console.log(`\n# ${name}`);
     try {
-      await suite(page, { baseUrl: app.url, uploadFile, root });
+      await suite(page, { baseUrl: app.url, uploadFile, bigFile, folder, root });
     } catch (e) {
       page.check(`${name} stopped early`, false, e.message);
     }

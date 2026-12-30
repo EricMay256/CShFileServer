@@ -1,6 +1,6 @@
 // Browsing, search, history and upload inside the open dialog.
 
-export default async function browse(page, { baseUrl, uploadFile }) {
+export default async function browse(page, { baseUrl, uploadFile, bigFile, folder }) {
   const rows = `[...document.querySelectorAll('.rows a.name')].map(a => a.textContent)`;
 
   await page.goto(`${baseUrl}/?open=1`);
@@ -53,6 +53,28 @@ export default async function browse(page, { baseUrl, uploadFile }) {
   await page.waitFor(`document.querySelector('.upload[data-status="failed"]')`, 'conflict');
   page.check('uploading the same name again fails with the server message', true,
     await page.evaluate(`return document.querySelector('.upload[data-status="failed"] .upload-status').textContent`));
+
+  // The name is freed on the server, as if someone had moved the old file away.
+  await page.evaluate(`return fetch('api/files?path=e2e-upload.txt', { method: 'DELETE' }).then(r => r.status)`);
+  await page.evaluate(`[...document.querySelectorAll('.upload[data-status="failed"] button')].find(b => b.textContent === 'Retry' && !b.hidden).click()`);
+  await page.waitFor(`document.querySelectorAll('.upload[data-status="done"]').length === 2 && !document.querySelector('.upload[data-status="failed"]')`, 'retried upload');
+  page.check('Retry sends a failed upload again, without choosing the file again',
+    await page.evaluate(`return fetch('api/files/download?path=e2e-upload.txt').then(r => r.text())`) === 'uploaded by the end-to-end checks\n');
+
+  // Both used to say the server couldn't be reached. Dropped together with a good file, which must still go through.
+  const statusOf = name => page.evaluate(`return [...document.querySelectorAll('.upload')]
+    .filter(u => u.querySelector('.upload-name').textContent.startsWith(${JSON.stringify(name)}))
+    .at(-1).querySelector('.upload-status').textContent`);
+  await page.evaluate(`document.querySelector('.uploads .link-button').click()`);          // Clear finished
+  await page.evaluate(`document.querySelector('.rows a[data-nav="data"]').click()`);       // the good file is new there
+  await page.waitFor(`${rows}.includes('numbers.csv')`, 'data folder');
+  const [x, y] = await page.evaluate(`const r = document.querySelector('.rows').getBoundingClientRect(); return [r.x + r.width / 2, r.y + 10]`);
+  for (const type of ['dragEnter', 'dragOver', 'drop'])
+    await page.send('Input.dispatchDragEvent', { type, x, y, data: { items: [], files: [bigFile, folder, uploadFile], dragOperationsMask: 1 } });
+  await page.waitFor(`document.querySelectorAll('.upload[data-status="failed"]').length === 2 && document.querySelector('.upload[data-status="done"]')`, 'dropped files settle', 15_000);
+  const [tooBig, unreadable] = [await statusOf('too-big.bin'), await statusOf('a folder')];
+  page.check('a file over the limit is refused with the limit', tooBig === 'Too big to upload. The limit is 191 MB per file.', tooBig);
+  page.check("a dropped folder says it can't be read", unreadable.startsWith("Can't read this file."), unreadable);
 
   page.check('no error banner', await page.evaluate(`return document.querySelector('.banner').hidden`));
 }

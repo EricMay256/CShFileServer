@@ -13,7 +13,7 @@ and the whole browser opens in a dialog from a button on the page.
 - **Search:** names below the current folder, recursively. It searches as you type and cancels stale searches.
 - **Sort:** by name (natural order: `file2` before `file10`), size or date. Folders always come first.
 - **Deep links:** the URL holds the state, so reload, bookmarks, Back and Forward all work, and folder links can be opened in a new tab.
-- **Upload:** a button or drag and drop. Each file shows its own progress and a Cancel button.
+- **Upload:** a button or drag and drop. Each file shows its own progress and a Cancel button, and a Retry button if it failed.
 - **Download:** always as a file, never opened in the browser.
 - **Rename, move, copy and delete:** for selected items, with a folder picker and confirmations.
 - **Big folders:** a 100,000-entry folder opens in about 0.2 s and scrolls at 60 fps. See [docs/performance.md](docs/performance.md).
@@ -57,7 +57,7 @@ export FileBrowser__RootPath=/srv/shared                                # enviro
 |---|---|---|
 | `FileBrowser:RootPath` | `SampleContent` | **The folder to browse.** A relative path is resolved against the app's folder (the project folder under `dotnet run`). |
 | `FileBrowser:ReadOnly` | `false` | Refuse every change (403); the root then doesn't need to be writable. |
-| `FileBrowser:MaxUploadBytes` | 200,000,000 | Largest upload request. |
+| `FileBrowser:MaxUploadBytes` | 200,000,000 | Largest file that can be uploaded, in bytes. |
 | `FileBrowser:MaxSearchResults` | 1,000 | Most results per search (1–10,000); the response says when there were more. |
 | `FileBrowser:MaxConcurrentSearches` | 4 | Searches running at once across all users (1–64); more wait their turn. |
 | `FolderStats:Enabled` | `true` | Recursive folder totals (sizes and counts below each folder). |
@@ -98,6 +98,7 @@ Default values are left out, and the URL is tidied when the page loads: `?path=/
 | `GET api/files?path=` | 200 listing | Entries, direct counts and size, and recursive `totals`. |
 | `GET api/files/search?path=&q=&limit=` | 200 `{hits, truncated}` | Hits have the same shape as listing entries. `q` is a literal piece of the name (no wildcards). |
 | `GET api/files/download?path=` | 200 / 206 / 304 | Always an attachment (`application/octet-stream`). Supports byte ranges and ETag revalidation. |
+| `GET api/files/limits` | 200 `{maxFileBytes}` | The page checks a file's size against this before sending it. |
 | `POST api/files/upload?path=` | 201 + `Location` | Multipart form, field `file`, one file per request. Never overwrites. |
 | `DELETE api/files?path=&recursive=true` | 204 | A folder with contents needs `recursive=true`. |
 | `POST api/files/move` `{path, destination, name?}` | 200 entry | Move and/or rename (rename = same `destination`, new `name`). |
@@ -113,10 +114,10 @@ Error codes:
 
 | Command | What runs |
 |---|---|
-| `dotnet test` (in `TestProject/`) | **274** server tests: unit (path rules, names, search, folder totals) and API tests against the real app on a random port. |
+| `dotnet test` (in `TestProject/`) | **277** server tests: unit (path rules, names, search, folder totals) and API tests against the real app on a random port. |
 | `node --test wwwroot/tests/node.test.mjs` | Client tests that don't need a DOM (Node 22+, nothing to install). |
-| `/tests/` in the browser, while `dotnet run` is running | **All 55** client tests, including DOM and component tests. The page isn't published. |
-| `node tools/e2e/run.mjs` | **47** end-to-end checks in headless Edge or Chrome (`BROWSER_PATH` to choose). It starts its own app on a temporary copy of `SampleContent` and also runs the client test page. Add suite names to run a subset: `unit browse dialog operations large`. |
+| `/tests/` in the browser, while `dotnet run` is running | **All 61** client tests, including DOM and component tests. The page isn't published. |
+| `node tools/e2e/run.mjs` | **50** end-to-end checks in headless Edge or Chrome (`BROWSER_PATH` to choose). It starts its own app on a temporary copy of `SampleContent` and also runs the client test page. Add suite names to run a subset: `unit browse dialog operations large`. |
 | `node tools/perf/measure.mjs` | The performance measurements in [docs/performance.md](docs/performance.md). Builds a 100k-file test folder once. |
 
 ## Design notes
@@ -163,6 +164,7 @@ authorization per folder.
 - The browser component doesn't know about the URL or the dialog. The page passes it a state, and it reports when the user navigates.
 - Its API and dialogs are passed in, so tests can supply fakes.
 - One request per item, for uploads and for move, copy and delete: each item gets its own progress and error message.
+- A file the browser can't read is retried for 5 seconds: virus scanners can block a downloaded file when it's first opened.
 
 **Platform choices:**
 - Sizes use 1024-based units labelled KB/MB, like Windows Explorer.
@@ -177,7 +179,8 @@ authorization per folder.
 - **A failed final step can leave a file hidden:** if an upload or copy is renamed into place but restoring its normal
   (not hidden) attributes then fails, it stays hidden, so it isn't listed although it exists.
 - An oversized upload returns **400**, not 413: ASP.NET's form handling reports the size limit as a validation error.
-- **Dropping a folder** onto the browser isn't supported (that item fails); files are fine.
+  A browser may only see a dropped connection, so the page checks the size itself first.
+- **Dropping a folder** onto the browser isn't supported (that item fails with a message); files are fine.
 - In **read-only** mode the change buttons are still shown, and the server refuses them with a clear message.
 - Folder totals update live for this app's own changes. For changes made outside it, the server notices at once, but
   an open view shows them on its next fetch (navigating, sorting, reopening).
