@@ -38,3 +38,10 @@ public sealed class FolderNotEmptyException(string virtualPath)
 /// </summary>
 public sealed class ContainsHiddenItemsException(string virtualPath, int count)
     : Exception($"'/{virtualPath}' contains {count} item{(count == 1 ? "" : "s")} that aren't shown here (hidden, system or links), so it can't be deleted from the browser.");
+
+/// <summary>
+/// Something that isn't shown, or that arrived too late to be checked, turned up in a folder while it was being deleted.
+/// It was kept; what had been deleted before it stays deleted. Maps to 409.
+/// </summary>
+public sealed class FolderChangedException(string virtualPath)
+    : Exception($"'/{virtualPath}' changed while it was being deleted, so not everything in it was deleted. Check what's left and try again.");

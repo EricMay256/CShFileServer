@@ -149,8 +149,10 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
         var (visible, invisible) = CountContents(target.Physical, ct);
         if (invisible > 0) throw new ContainsHiddenItemsException(target.Virtual, invisible);
         if (visible > 0 && !recursive) throw new FolderNotEmptyException(target.Virtual);
-        // Safe to recurse: the scan just showed there are no links inside to follow.
-        Directory.Delete(target.Physical, recursive: true);
+        // The count above refuses early, before anything is touched. The folder can still change after it, so the deletion
+        // checks every entry again. If it stops halfway there is no exact delta to report: the file watcher sees each
+        // deletion and recounts the folders it happened in.
+        VisibleDeletion.Delete(target);
         stats?.FolderRemoved(target.Virtual);
     }
 

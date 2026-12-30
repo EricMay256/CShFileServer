@@ -108,13 +108,13 @@ Error codes:
 - **400:** malformed path or name, the root as a target, or a folder into itself.
 - **403:** outside the root or through a link, read-only, a change requested by another website, or access denied.
 - **404:** missing or hidden.
-- **409:** already exists, folder not empty, folder holds hidden items, or file in use.
+- **409:** already exists, folder not empty, folder holds hidden items, folder changed while being deleted, or file in use.
 
 ## Test it
 
 | Command | What runs |
 |---|---|
-| `dotnet test` (in `TestProject/`) | **277** server tests: unit (path rules, names, search, folder totals) and API tests against the real app on a random port. |
+| `dotnet test` (in `TestProject/`) | **282** server tests: unit (path rules, names, search, deletion, folder totals) and API tests against the real app on a random port. |
 | `node --test wwwroot/tests/node.test.mjs` | Client tests that don't need a DOM (Node 22+, nothing to install). |
 | `/tests/` in the browser, while `dotnet run` is running | **All 61** client tests, including DOM and component tests. The page isn't published. |
 | `node tools/e2e/run.mjs` | **50** end-to-end checks in headless Edge or Chrome (`BROWSER_PATH` to choose). It starts its own app on a temporary copy of `SampleContent` and also runs the client test page. Add suite names to run a subset: `unit browse dialog operations large`. |
@@ -135,6 +135,8 @@ inside the root, or refuses it:
 - Nothing is ever overwritten (409).
 - Uploads and copies are written under a hidden temporary name and renamed into place, so a half-written file is never visible.
 - **Delete refuses a folder holding anything the browser doesn't show** (hidden, system, links): the user never saw those, so couldn't choose to delete them.
+  Each entry is checked again as it's deleted, and folders go only once they're empty (`FileSystem/VisibleDeletion.cs`),
+  so a hidden file that arrives halfway stops the deletion (409) instead of being lost. What was already deleted stays deleted.
 - Copy copies only what's shown and never follows a link; move takes everything, because on disk it's a rename.
 
 **User content can't run as part of the app:**
@@ -175,7 +177,8 @@ authorization per folder.
 ## Known limitations
 
 - **Links and timing:** the checks happen just before a file is used. A link created in that instant could still be
-  followed. The window is tiny and the risk is small for a local tool.
+  followed, and a file hidden in that instant could still be deleted. The window is tiny and the risk is small for a
+  local tool.
 - **A failed final step can leave a file hidden:** if an upload or copy is renamed into place but restoring its normal
   (not hidden) attributes then fails, it stays hidden, so it isn't listed although it exists.
 - An oversized upload returns **400**, not 413: ASP.NET's form handling reports the size limit as a validation error.

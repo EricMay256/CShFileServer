@@ -21,7 +21,7 @@ public sealed class FileBrowserExceptionHandler(IProblemDetailsService problems,
                 => (StatusCodes.Status400BadRequest, exception.Message),
             OutsideRootException or ReadOnlyModeException => (StatusCodes.Status403Forbidden, exception.Message),
             EntryNotFoundException => (StatusCodes.Status404NotFound, exception.Message),
-            EntryExistsException or FolderNotEmptyException or ContainsHiddenItemsException
+            EntryExistsException or FolderNotEmptyException or ContainsHiddenItemsException or FolderChangedException
                 => (StatusCodes.Status409Conflict, exception.Message),
             FileNotFoundException or DirectoryNotFoundException => (StatusCodes.Status404NotFound, "Not found."),
             UnauthorizedAccessException => (StatusCodes.Status403Forbidden, "Access denied."),
