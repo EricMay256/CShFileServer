@@ -76,6 +76,9 @@ public sealed class FileSystemService(PathGuard guard, FileBrowserOptions option
         return info.Exists ? info : throw new EntryNotFoundException(file.Virtual);
     }
 
+    /// <summary>The folder to zip for a download (see <see cref="FolderZip"/>). Same caution about its physical path.</summary>
+    public ResolvedPath GetFolder(string? path) => ResolveExistingDirectory(path);
+
     /// <summary>
     /// Saves one uploaded file into the directory at <paramref name="directoryPath"/>. Never overwrites (409).
     /// The content goes to a hidden temp file first and is renamed into place, so readers never see a partial file.

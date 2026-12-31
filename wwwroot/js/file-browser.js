@@ -55,6 +55,8 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
   const searchForm = h('form', { class: 'search', role: 'search', onsubmit: onSearchSubmit }, searchInput);
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onchange: onFilesChosen });
   const uploadButton = h('button', { type: 'button', class: 'button', onclick: () => fileInput.click() }, 'Upload files…');
+  // A plain link, like the files' own: the browser saves the zip while it arrives and shows the progress.
+  const zipLink = h('a', { class: 'button', download: true }, 'Download zip');
   const banner = h('div', { class: 'banner', role: 'alert', hidden: true });
   const notice = h('div', { class: 'notice', role: 'status', hidden: true });
   const selectionCount = h('span', { class: 'selection-count' });
@@ -76,7 +78,7 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
 
   root.classList.add('file-browser');
   root.replaceChildren(
-    h('div', { class: 'toolbar' }, crumbs, searchForm, uploadButton, fileInput),
+    h('div', { class: 'toolbar' }, crumbs, searchForm, zipLink, uploadButton, fileInput),
     actions, banner, notice, uploadsPanel, table, status, dropHint);
 
   // ---------- events (delegated: rows come and go, the listeners stay) ----------
@@ -122,6 +124,8 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
     if (document.activeElement !== searchInput) searchInput.value = next.q;
     searchInput.placeholder = next.path ? `Search in /${next.path}…` : 'Search all files…';
     renderCrumbs();
+    zipLink.href = api.folderZipUrl(next.path);
+    zipLink.title = `Download everything in /${next.path}, with its subfolders, as one zip file`;
 
     const key = next.q ? `search\n${next.path}\n${next.q}` : `list\n${next.path}`;
     if (key !== selectionKey) {             // another folder or search: what was selected isn't on screen anymore
@@ -211,6 +215,9 @@ export function createFileBrowser(root, { onNavigate, api = realApi, dialogs = r
     const searching = view.kind === 'search' || (view.kind === 'error' && state.q);
     table.classList.toggle('searching', Boolean(searching));
     renderHeader(searching);
+    // Only where it's clear what it downloads: a folder with something in it. Not next to search results, which it ignores.
+    // While a folder loads it stays, so the toolbar doesn't jump on every click.
+    zipLink.hidden = Boolean(searching) || view.kind === 'error' || view.data?.entries.length === 0;
 
     if (view.kind === 'error') {
       const notFound = view.error.status === 404;

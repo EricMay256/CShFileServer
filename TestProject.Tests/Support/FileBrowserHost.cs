@@ -110,6 +110,8 @@ internal sealed class FileBrowserHost : IAsyncDisposable
 
     public Task<HttpResponseMessage> Download(string path) => Http.GetAsync($"api/files/download?path={Q(path)}", Ct);
 
+    public Task<HttpResponseMessage> Zip(string? path) => Http.GetAsync("api/files/zip" + (path is null ? "" : $"?path={Q(path)}"), Ct);
+
     public Task<HttpResponseMessage> Upload(string? path, string? fileName, string content = "uploaded")
         => Upload(path, FilePart(fileName, content));
 

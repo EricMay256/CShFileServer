@@ -24,6 +24,9 @@ const enc = encodeURIComponent;
 
 export const downloadUrl = path => `api/files/download?path=${enc(path)}`;
 
+/** Everything the browser shows below a folder, as one zip. */
+export const folderZipUrl = path => `api/files/zip?path=${enc(path)}`;
+
 /** @returns {Promise<{path, entries, directoryCount, fileCount, totalBytes}>} */
 export const listFolder = (path, signal) => getJson(`api/files?path=${enc(path)}`, signal);
 

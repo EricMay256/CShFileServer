@@ -60,6 +60,8 @@ a:hover { text-decoration: underline; }
   background: #f6f8fa; font: inherit; cursor: pointer;
 }
 .button:hover { background: var(--hover); }
+a.button { color: inherit; }                                   /* a link that looks like the buttons beside it */
+a.button:hover { text-decoration: none; }
 .button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .button.primary:hover { background: #0860c4; }
 .link-button { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }

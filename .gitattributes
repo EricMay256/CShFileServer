@@ -1,0 +1,6 @@
+# Sample file sizes are used by the browser checks. Keep their checkout bytes stable on Windows too.
+SampleContent/*.txt text eol=lf
+SampleContent/**/*.txt text eol=lf
+SampleContent/**/*.md text eol=lf
+SampleContent/**/*.csv text eol=lf
+SampleContent/**/*.svg text eol=lf

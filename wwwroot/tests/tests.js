@@ -262,6 +262,7 @@ function fakeApi(listings, { refuse = {} } = {}) {
     },
     searchFiles: async () => ({ hits: [], truncated: false }),
     downloadUrl: path => `api/files/download?path=${encodeURIComponent(path)}`,
+    folderZipUrl: path => `api/files/zip?path=${encodeURIComponent(path)}`,
     uploadFile: async () => ({}),
     deleteEntry: async (path, { recursive }) => mutate('deleteEntry', path, recursive),
     moveEntry: async (path, destination, name) => mutate('moveEntry', path, destination, name),
@@ -467,6 +468,16 @@ test('component', 'folders are real links that navigate in-app; files are downlo
   eq(root.querySelector('.rows a.name.file').getAttribute('href'), 'api/files/download?path=a%20b.txt');
   folder.click();
   eq(navigations, [[{ ...DEF, path: 'docs', sort: 'size' }, {}]]);
+}, { dom: true });
+test('component', 'Download zip links to the open folder, and only shows when there is something to zip', async () => {
+  const { root, browser } = await mount({ 'a b': listing('a b', [file('a b/x.txt')]), empty: listing('empty', []) }, { ...DEF, path: 'a b' });
+  const link = [...root.querySelectorAll('.toolbar a')].find(a => a.textContent === 'Download zip');
+  const shownAt = async state => { browser.show({ ...DEF, ...state }); await tick(); return !link.hidden; };
+  eq([link.hidden, link.hasAttribute('download'), link.getAttribute('href')], [false, true, 'api/files/zip?path=a%20b']);
+  eq(await shownAt({ path: 'a b', q: 'x' }), false);          // search results: the zip wouldn't be those
+  eq(await shownAt({ path: 'empty' }), false);
+  eq(await shownAt({ path: 'gone' }), false);
+  eq(await shownAt({ path: 'a b' }), true);
 }, { dom: true });
 /** Types into the search box the way a user does: the search itself waits for a pause. */
 const typeSearch = (root, text) => {

@@ -17,7 +17,7 @@ and the whole browser opens in a dialog from a button on the page.
 - **Sort:** by name (natural order: `file2` before `file10`), size or date. Folders always come first.
 - **Deep links:** the URL holds the state, so reload, bookmarks, Back and Forward all work, and folder links can be opened in a new tab.
 - **Upload:** a button or drag and drop. Each file shows its own progress and a Cancel button, and a Retry button if it failed.
-- **Download:** always as a file, never opened in the browser.
+- **Download:** always as a file, never opened in the browser. **Download zip** saves the open folder with all its subfolders.
 - **Rename, move, copy and delete:** for selected items, with a folder picker and confirmations.
 - **Big folders:** a 100,000-entry folder opens in about 0.2 s and scrolls at 60 fps. See [docs/performance.md](docs/performance.md).
 
@@ -101,6 +101,7 @@ Default values are left out, and the URL is tidied when the page loads: `?path=/
 | `GET api/files?path=` | 200 listing | Entries, direct counts and size, and recursive `totals`. |
 | `GET api/files/search?path=&q=&limit=` | 200 `{hits, truncated}` | Hits have the same shape as listing entries. `q` is a literal piece of the name (no wildcards). |
 | `GET api/files/download?path=` | 200 / 206 / 304 | Always an attachment (`application/octet-stream`). Supports byte ranges and ETag revalidation. |
+| `GET api/files/zip?path=` | 200 zip | Everything the browser shows below the folder, built while it's sent. No size in advance, no byte ranges. |
 | `GET api/files/limits` | 200 `{maxFileBytes}` | The page checks a file's size against this before sending it. |
 | `POST api/files/upload?path=` | 201 + `Location` | Multipart form, field `file`, one file per request. Never overwrites. |
 | `DELETE api/files?path=&recursive=true` | 204 | A folder with contents needs `recursive=true`. |
@@ -119,10 +120,11 @@ Error codes:
 |---|---|
 | `dotnet build TestProject.sln -c Release -warnaserror` | Builds the solution and fails on C# compiler or analyzer warnings. |
 | `npm exec --yes --package=eslint@10.0.0 -- eslint wwwroot tools --max-warnings 0` | Lints browser code, JavaScript tests and tools. Use Node 24 to match CI. |
-| `dotnet test` (in `TestProject/`) | **282** server tests: unit (path rules, names, search, deletion, folder totals) and API tests against the real app on a random port. |
+| `dotnet test` (in `TestProject/`) | **294** server tests: unit (path rules, names, search, deletion, folder totals) and API tests against the real app on a random port. |
 | `node --test wwwroot/tests/node.test.mjs` | Client tests that don't need a DOM (Node 22+, nothing to install). |
-| `/tests/` in the browser, while `dotnet run` is running | **All 63** client tests, including DOM and component tests. The page isn't published. |
-| `node tools/e2e/run.mjs` | **51** end-to-end checks in headless Edge or Chrome (`BROWSER_PATH` to choose). It starts its own app on a temporary copy of `SampleContent` and also runs the client test page. Add suite names to run a subset: `unit browse dialog operations large`. |
+| `node --test tools/e2e/fixtures.test.mjs` | Checks that the end-to-end sample copy uses LF without changing the source or extra binary files. |
+| `/tests/` in the browser, while `dotnet run` is running | **All 64** client tests, including DOM and component tests. The page isn't published. |
+| `node tools/e2e/run.mjs` | **52** end-to-end checks in headless Edge or Chrome (`BROWSER_PATH` to choose). It starts its own app on a temporary copy of `SampleContent` and also runs the client test page. Add suite names to run a subset: `unit browse dialog operations large`. |
 | `node tools/perf/measure.mjs` | The performance measurements in [docs/performance.md](docs/performance.md). Builds a 100k-file test folder once. |
 
 ## GitHub Actions and releases
@@ -178,6 +180,12 @@ inside the root, or refuses it:
   so a hidden file that arrives halfway stops the deletion (409) instead of being lost. What was already deleted stays deleted.
 - Copy copies only what's shown and never follows a link; move takes everything, because on disk it's a rename.
 
+**A zip is built while it's sent** (`FileSystem/FolderZip.cs`):
+- No temporary file, and only one file open at a time, so memory use doesn't grow with the size of the files.
+- It holds what the browser shows, like a copy: no hidden or system entries, and links aren't followed.
+- **A zip never silently misses a file that couldn't be read.** If that happens after sending has begun, the server breaks
+  off the connection, so the browser reports a failed download instead of saving a zip that looks complete.
+
 **User content can't run as part of the app:**
 - Downloads are attachments with `X-Content-Type-Options: nosniff`.
 - The page has a strict Content-Security-Policy: only its own scripts and styles, and it can't be framed.
@@ -222,6 +230,8 @@ authorization per folder.
   (not hidden) attributes then fails, it stays hidden, so it isn't listed although it exists.
 - An oversized upload returns **400**, not 413: ASP.NET's form handling reports the size limit as a validation error.
   A browser may only see a dropped connection, so the page checks the size itself first.
+- **A failed zip download doesn't say why:** the browser only shows that it failed, for example because a file was in use.
+  The server log names the file. A broken-off zip starts again from the beginning, because it has no byte ranges.
 - **Dropping a folder** onto the browser isn't supported (that item fails with a message); files are fine.
 - In **read-only** mode the change buttons are still shown, and the server refuses them with a clear message.
 - Folder totals update live for this app's own changes. For changes made outside it, the server notices at once, but

@@ -40,6 +40,24 @@ public sealed class FilesController(FileSystemService files, FileBrowserOptions 
             enableRangeProcessing: true);
     }
 
+    /// <summary>GET api/files/zip?path=a — everything the browser shows below the folder, as one zip built while it's sent.</summary>
+    [HttpGet("zip")]
+    public async Task DownloadZip(string? path, CancellationToken ct)
+    {
+        var folder = files.GetFolder(path);
+        // The root's real name stays private, like every physical path.
+        var name = folder.Virtual.Length == 0 ? "files" : Path.GetFileName(folder.Virtual);
+        var disposition = new ContentDispositionHeaderValue("attachment");
+        disposition.SetHttpFileName($"{name}.zip");
+        Response.ContentType = "application/zip";
+        Response.Headers.ContentDisposition = disposition.ToString();
+
+        // ZipArchive writes its small headers synchronously, which Response.Body refuses; the pipe's stream allows it.
+        // If this fails after the first bytes, the server closes the connection early, so the browser reports a failed
+        // download. Before that, the exception handler can still answer with an ordinary error.
+        await FolderZip.WriteAsync(folder.Physical, Response.BodyWriter.AsStream(leaveOpen: true), ct);
+    }
+
     /// <summary>GET api/files/limits — the largest file an upload may contain.</summary>
     [HttpGet("limits")]
     public UploadLimits Limits() => new(options.MaxUploadBytes);
