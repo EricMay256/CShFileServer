@@ -8,13 +8,12 @@ namespace TestProject.Hosting;
 /// <summary>
 /// The host and request pipeline. Program.cs is just <c>FileBrowserApp.Build(args).Run();</c> so that tests can
 /// start the real app, with the real pipeline, on a random port.
-/// HTTPS by default. Kestrel serves the ASP.NET Core dev certificate: run <c>dotnet dev-certs https --trust</c> once.
+/// HTTPS and HTTP by default; HTTP redirects to HTTPS. Kestrel needs a certificate configured for HTTPS.
 /// </summary>
 public static class FileBrowserApp
 {
     /// <summary>
-    /// Used only when nothing else picks the endpoints (no launchSettings.json here): HTTPS, plus HTTP that only redirects.
-    /// Same ports as TestProject's https profile.
+    /// Used only when nothing else picks the endpoints (no launchSettings.json here): local HTTPS and redirecting HTTP.
     /// </summary>
     private static readonly string[] DefaultUrls = ["https://localhost:7146", "http://localhost:5120"];
 

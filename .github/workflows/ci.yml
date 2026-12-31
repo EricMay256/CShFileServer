@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint and test
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build and enforce C# compiler and analyzer warnings
+        run: dotnet build TestProject.sln -c Release -warnaserror
+      - name: Run .NET tests
+        run: dotnet test -c Release --no-build
+      - name: Lint JavaScript
+        run: npm exec --yes --package=eslint@10.0.0 -- eslint wwwroot tools --max-warnings 0
+      - name: Run Node tests
+        run: node --test wwwroot/tests/node.test.mjs
+      - name: Run headless browser tests
+        run: node tools/e2e/run.mjs

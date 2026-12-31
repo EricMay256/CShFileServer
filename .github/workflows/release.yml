@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Verify tagged commit
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    name: Package and test Windows x64
+    needs: checks
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - run: ./tools/publish-windows.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-windows-x64
+          path: bin/publish/TestProject-win-x64.zip
+          if-no-files-found: error
+
+  linux:
+    name: Package and test Linux x64
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - run: bash tools/publish-linux.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-linux-x64
+          path: bin/publish/TestProject-linux-x64.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub release
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: release-assets
+      - name: Attach both packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME"
+          release-assets/TestProject-win-x64.zip
+          release-assets/TestProject-linux-x64.tar.gz
+          --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

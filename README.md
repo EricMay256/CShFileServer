@@ -1,5 +1,8 @@
 # File Browser
 
+[![CI](https://github.com/EricMay256/CShFileServer/actions/workflows/ci.yml/badge.svg)](https://github.com/EricMay256/CShFileServer/actions/workflows/ci.yml)
+[![Release](https://github.com/EricMay256/CShFileServer/actions/workflows/release.yml/badge.svg)](https://github.com/EricMay256/CShFileServer/actions/workflows/release.yml)
+
 A web app for browsing, searching, uploading and downloading the files in one folder on the server, plus renaming,
 moving, copying and deleting them. An ASP.NET Core Web API serves JSON. The client is a single-page app in plain
 JavaScript (ES modules, no framework or libraries) that renders everything in the browser. Every view has its own URL,
@@ -114,11 +117,47 @@ Error codes:
 
 | Command | What runs |
 |---|---|
+| `dotnet build TestProject.sln -c Release -warnaserror` | Builds the solution and fails on C# compiler or analyzer warnings. |
+| `npm exec --yes --package=eslint@10.0.0 -- eslint wwwroot tools --max-warnings 0` | Lints browser code, JavaScript tests and tools. Use Node 24 to match CI. |
 | `dotnet test` (in `TestProject/`) | **282** server tests: unit (path rules, names, search, deletion, folder totals) and API tests against the real app on a random port. |
 | `node --test wwwroot/tests/node.test.mjs` | Client tests that don't need a DOM (Node 22+, nothing to install). |
-| `/tests/` in the browser, while `dotnet run` is running | **All 61** client tests, including DOM and component tests. The page isn't published. |
-| `node tools/e2e/run.mjs` | **50** end-to-end checks in headless Edge or Chrome (`BROWSER_PATH` to choose). It starts its own app on a temporary copy of `SampleContent` and also runs the client test page. Add suite names to run a subset: `unit browse dialog operations large`. |
+| `/tests/` in the browser, while `dotnet run` is running | **All 63** client tests, including DOM and component tests. The page isn't published. |
+| `node tools/e2e/run.mjs` | **51** end-to-end checks in headless Edge or Chrome (`BROWSER_PATH` to choose). It starts its own app on a temporary copy of `SampleContent` and also runs the client test page. Add suite names to run a subset: `unit browse dialog operations large`. |
 | `node tools/perf/measure.mjs` | The performance measurements in [docs/performance.md](docs/performance.md). Builds a 100k-file test folder once. |
+
+## GitHub Actions and releases
+
+CI runs the .NET, Node, and headless browser suites, enforces C# compiler and analyzer warnings, and lints JavaScript. Replace `OWNER/REPO` in both badge URLs with your GitHub repository slug.
+
+To release a tested commit, push an unused version tag.
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The release workflow tests the tagged commit and publishes both packages after their smoke tests. Both contain editable settings, web assets, and the tracked sample files. Install a compatible x64 ASP.NET Core Runtime on the target machine.
+
+| Platform | Release asset | Build locally |
+|---|---|---|
+| Windows x64 | `TestProject-win-x64.zip` | Run `./tools/publish-windows.ps1` in PowerShell. |
+| Linux x64 | `TestProject-linux-x64.tar.gz` | Run `bash tools/publish-linux.sh` on Linux with the .NET SDK, Git, curl, and tar. |
+
+The scripts expect fresh package paths in `bin/publish/`. You can attach both archives to a GitHub Release manually.
+
+Extract the full archive and start the application from the extracted folder. Edit the adjacent `appsettings.json` and restart to apply settings. By default, a published app listens on `https://localhost:7146` and redirects HTTP at `http://localhost:5120` to HTTPS. Kestrel needs a certificate to start HTTPS; for local development it can use the current user's trusted ASP.NET Core development certificate.
+
+```powershell
+./TestProject.exe
+```
+
+```bash
+tar -xzf TestProject-linux-x64.tar.gz
+cd linux-x64
+./TestProject
+```
+
+For HTTP-only local use, supply `--urls=http://127.0.0.1:5120` instead, unless `Kestrel:Endpoints` is configured (those endpoints take precedence over `--urls`). HTTP-only mode doesn't require a certificate.
 
 ## Design notes
 
